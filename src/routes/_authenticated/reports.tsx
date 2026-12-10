@@ -601,28 +601,31 @@ function ReportsPage() {
         actions={<div className="flex gap-2">
           <Button variant="outline" onClick={() => exportAll("xlsx")} disabled={isLoading}>
             <FileSpreadsheet className="w-4 h-4 mr-2" /> Full Excel
-
-            <Card className="p-4 mb-4 flex items-center justify-between gap-3">
-              <label htmlFor="all-report-year" className="text-sm font-medium">Report year</label>
-              <select
-                id="all-report-year"
-                className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-                value={String(reportYear)}
-                onChange={(event) => {
-                  const year = event.target.value === "all" ? "all" : Number(event.target.value);
-                  setReportYear(year);
-                  if (year !== "all") setAnnualYear(year);
-                }}
-              >
-                <option value="all">All years</option>
-                {availableYears(data?.sheets?.map((sheet: any) => sheet.collection_date) ?? [], currentYear()).map((year) => <option key={year} value={String(year)}>{year}</option>)}
-              </select>
-            </Card> Full Excel
           </Button>
           <Button className="bg-navy text-white hover:bg-navy-2" onClick={() => exportAll("pdf")} disabled={isLoading}>
             <FileText className="w-4 h-4 mr-2" /> Full PDF
           </Button>
         </div>} />
+
+      <Card className="p-4 mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label htmlFor="all-report-year" className="text-sm font-medium">Report year</label>
+          <select
+            id="all-report-year"
+            className="h-9 min-w-32 rounded-md border border-input bg-background px-3 text-sm"
+            value={String(reportYear)}
+            onChange={(event) => {
+              const year = event.target.value === "all" ? "all" : Number(event.target.value);
+              setReportYear(year);
+              if (year !== "all") setAnnualYear(year);
+            }}
+          >
+            <option value="all">All years</option>
+            {availableYears(data?.sheets?.map((sheet: any) => sheet.collection_date) ?? [], currentYear()).map((year) => <option key={year} value={String(year)}>{year}</option>)}
+          </select>
+          <span className="text-sm text-muted-foreground">{reportYear === "all" ? "Showing all years" : `Showing ${reportYear} only`}</span>
+        </div>
+      </Card>
 
       {isLoading && <Card className="p-8 text-center text-muted-foreground">Loading report data…</Card>}
 

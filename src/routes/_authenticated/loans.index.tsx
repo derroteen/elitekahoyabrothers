@@ -16,7 +16,7 @@ import { calculateOutstandingBalanceFromData } from "@/lib/loan-balance";
 import { LoanActions } from "@/components/LoanActions";
 import { syncLoanIssuedPassbookEntry } from "@/lib/loan.functions";
 import { PageSkeleton, TableRowsSkeleton } from "@/components/loading-skeletons";
-import { filterLoans } from "@/lib/loan-filter";
+import { filterLoans, loanFilterCounts } from "@/lib/loan-filter";
 import { availableYears, currentYear, fetchAllRows } from "@/lib/year-utils";
 
 export const Route = createFileRoute("/_authenticated/loans/")({
@@ -219,6 +219,7 @@ function LoansAdmin() {
   if (role === "member") return null;
   const canEdit = role === "super_admin" || role === "admin";
   const filteredLoans = filterLoans(loans, loanFilters);
+  const filterCounts = loanFilterCounts(loans, loanFilters);
   const filteredOutstanding = filteredLoans.reduce((sum: number, loan: any) => sum + Math.max(0, Number(loan.balance ?? 0)), 0);
   const loanYears = availableYears(loans.map((loan: any) => loan.loan_date), currentYear());
 
@@ -233,24 +234,51 @@ function LoansAdmin() {
         ) : undefined} />
 
       <Card className="p-4 mb-4">
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <Label className="text-xs uppercase tracking-wider">Search</Label>
             <Input className="mt-1" placeholder="Name or membership number" value={loanFilters.search} onChange={(e) => setLoanFilters({ ...loanFilters, search: e.target.value })} />
           </div>
           <div>
-            <Label className="text-xs uppercase tracking-wider">Type</Label>
-            <Select value={loanFilters.type} onValueChange={(v) => setLoanFilters({ ...loanFilters, type: v as any })}>
-              <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="all">All</SelectItem><SelectItem value="regular">Regular</SelectItem><SelectItem value="opening">Opening</SelectItem></SelectContent>
-            </Select>
+            <Label className="text-xs uppercase tracking-wider">Status</Label>
+            <div className="mt-1 flex flex-wrap gap-2" role="group" aria-label="Filter by status">
+              {([
+                ["all", "All"],
+                ["outstanding", "Outstanding"],
+                ["cleared", "Cleared"],
+                ["pending-approved", "Pending/Approved"],
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={loanFilters.status === value}
+                  onClick={() => setLoanFilters({ ...loanFilters, status: value })}
+                  className={`min-h-9 rounded-full border px-3 text-xs font-medium transition-colors ${loanFilters.status === value ? "border-navy bg-navy text-white" : "border-border bg-background text-foreground hover:bg-muted"}`}
+                >
+                  {label} ({filterCounts.status[value]})
+                </button>
+              ))}
+            </div>
           </div>
           <div>
-            <Label className="text-xs uppercase tracking-wider">Status</Label>
-            <Select value={loanFilters.status} onValueChange={(v) => setLoanFilters({ ...loanFilters, status: v as any })}>
-              <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="all">All</SelectItem><SelectItem value="outstanding">Outstanding</SelectItem><SelectItem value="cleared">Cleared</SelectItem><SelectItem value="pending-approved">Pending-Approved</SelectItem></SelectContent>
-            </Select>
+            <Label className="text-xs uppercase tracking-wider">Type</Label>
+            <div className="mt-1 flex flex-wrap gap-2" role="group" aria-label="Filter by loan type">
+              {([
+                ["all", "All"],
+                ["regular", "Regular"],
+                ["opening", "Opening"],
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={loanFilters.type === value}
+                  onClick={() => setLoanFilters({ ...loanFilters, type: value })}
+                  className={`min-h-9 rounded-full border px-3 text-xs font-medium transition-colors ${loanFilters.type === value ? "border-navy bg-navy text-white" : "border-border bg-background text-foreground hover:bg-muted"}`}
+                >
+                  {label} ({filterCounts.type[value]})
+                </button>
+              ))}
+            </div>
           </div>
           <div>
             <Label className="text-xs uppercase tracking-wider">Year</Label>
@@ -259,7 +287,7 @@ function LoansAdmin() {
               <SelectContent><SelectItem value="all">All years</SelectItem>{loanYears.map((year) => <SelectItem key={year} value={String(year)}>{year}</SelectItem>)}</SelectContent>
             </Select>
           </div>
-          <div className="flex items-end"><Button variant="outline" onClick={() => setLoanFilters({ search: "", type: "all", status: "all", year: "all" })}>Clear filters</Button></div>
+          <div className="flex items-end"><Button className="min-h-9" variant="outline" onClick={() => setLoanFilters({ search: "", type: "all", status: "all", year: "all" })}>Clear filters</Button></div>
         </div>
         <div className="mt-3 flex flex-wrap justify-between gap-2 text-sm">
           <span>Showing {filteredLoans.length} of {loans.length} loans</span>

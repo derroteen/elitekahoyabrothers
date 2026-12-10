@@ -24,3 +24,18 @@ export function filterLoans(loans: any[], filters: LoanFilterInput): any[] {
     return true;
   });
 }
+
+export function loanFilterCounts(loans: any[], filters: LoanFilterInput) {
+  const statuses: LoanFilterInput["status"][] = ["all", "outstanding", "cleared", "pending-approved"];
+  const types: LoanFilterInput["type"][] = ["all", "regular", "opening"];
+  return {
+    status: Object.fromEntries(statuses.map((status) => [
+      status,
+      filterLoans(loans, { ...filters, status }).length,
+    ])) as Record<LoanFilterInput["status"], number>,
+    type: Object.fromEntries(types.map((type) => [
+      type,
+      filterLoans(loans, { ...filters, type }).length,
+    ])) as Record<LoanFilterInput["type"], number>,
+  };
+}

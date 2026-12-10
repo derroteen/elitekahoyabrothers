@@ -7,7 +7,7 @@ import {
   availableYears,
   FISCAL_YEAR_START_MONTH,
 } from "../src/lib/year-utils.ts";
-import { filterLoans } from "../src/lib/loan-filter.ts";
+import { filterLoans, loanFilterCounts } from "../src/lib/loan-filter.ts";
 import { broughtForwardBalance, ledgerYearTotals } from "../src/lib/ledger-utils.ts";
 import { savingsReport, benevolentReport, loanRegisterReport, fineReport } from "../src/lib/report-utils.ts";
 
@@ -42,6 +42,12 @@ const inventedLoans = [
 assert.equal(filterLoans(inventedLoans, { search: "EKB001", type: "all", status: "all", year: "all" }).length, 2);
 assert.equal(filterLoans(inventedLoans, { search: "", type: "regular", status: "cleared", year: "all" }).length, 1);
 assert.equal(filterLoans(inventedLoans, { search: "", type: "all", status: "pending-approved", year: 2027 }).length, 1);
+const loanCounts2027 = loanFilterCounts(inventedLoans, { search: "", type: "all", status: "cleared", year: 2027 });
+assert.deepEqual(loanCounts2027.status, { all: 2, outstanding: 1, cleared: 1, "pending-approved": 1 });
+assert.deepEqual(loanCounts2027.type, { all: 1, regular: 1, opening: 0 });
+const loanCountsFiltered2027 = loanFilterCounts(inventedLoans, { search: "Alpha", type: "opening", status: "all", year: 2027 });
+assert.deepEqual(loanCountsFiltered2027.status, { all: 1, outstanding: 1, cleared: 0, "pending-approved": 1 });
+assert.deepEqual(loanCountsFiltered2027.type, { all: 1, regular: 0, opening: 1 });
 
 const ledger = [
   { date: "2025-02-01", balance: 100 },
