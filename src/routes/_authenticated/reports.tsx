@@ -11,6 +11,8 @@ import { exportCSV, exportXLSX, exportPDF, type Column } from "@/lib/exports";
 import { FileSpreadsheet, FileText, Download, Users, Banknote, PiggyBank, ClipboardList, BarChart3 } from "lucide-react";
 import { toast } from "sonner";
 import { PageSkeleton } from "@/components/loading-skeletons";
+import { availableYears, currentYear, fetchAllRows, inYear } from "@/lib/year-utils";
+import { savingsReport, benevolentReport, loanRegisterReport, fineReport } from "@/lib/report-utils";
 
 export const Route = createFileRoute("/_authenticated/reports")({
   component: ReportsPage,
@@ -24,25 +26,30 @@ function ReportsPage() {
   const navigate = useNavigate();
   const allowed = role === "super_admin" || role === "admin" || role === "auditor";
 
-  const [annualYear, setAnnualYear] = useState(new Date().getFullYear());
+  const [annualYear, setAnnualYear] = useState(currentYear());
+  const [reportYear, setReportYear] = useState<"all" | number>(currentYear());
   const { data, isLoading, refetch } = useQuery({
     queryKey: ["reports-bundle"],
     enabled: allowed,
     queryFn: async () => {
+      const paged = (table: string) => fetchAllRows(async (from, to) => {
+        const result = await (supabase as any).from(table).select("*").range(from, to);
+        return { data: result.data, error: result.error };
+      }).then((rows) => ({ data: rows, error: null }));
       const [profs, roles, loans, sched, repay, savings, sheets, entries, fines, openings, loanOpenings, benevolentEntries, insurancePayments] = await Promise.all([
         supabase.from("profiles").select("id, full_name, email, phone, membership_no, is_active, date_joined"),
         supabase.from("user_roles").select("user_id, role"),
-        supabase.from("loans").select("*"),
-        (supabase.from("loan_schedule" as any) as any).select("*"),
-        supabase.from("loan_repayments").select("*"),
-        supabase.from("savings_entries").select("*").order("member_id").order("entry_date", { ascending: true }).order("created_at", { ascending: true }),
-        (supabase.from("weekly_collections" as any) as any).select("*").order("collection_date", { ascending: true }),
-        (supabase.from("weekly_collection_entries" as any) as any).select("*"),
-        (supabase.from("loan_fines" as any) as any).select("*"),
-        (supabase.from("member_opening_balances" as any) as any).select("*"),
-        (supabase.from("loan_opening_balances" as any) as any).select("*"),
-        (supabase.from("benevolent_entries" as any) as any).select("*").order("member_id").order("entry_date", { ascending: true }).order("created_at", { ascending: true }),
-        (supabase.from("loan_insurance_payments" as any) as any).select("*")
+        paged("loans"),
+        paged("loan_schedule"),
+        paged("loan_repayments"),
+        paged("savings_entries"),
+        paged("weekly_collections"),
+        paged("weekly_collection_entries"),
+        paged("loan_fines"),
+        paged("member_opening_balances"),
+        paged("loan_opening_balances"),
+        paged("benevolent_entries"),
+        paged("loan_insurance_payments")
       ]);
       const errors = [profs, roles, loans, sched, repay, savings, sheets, entries, fines, openings, loanOpenings, benevolentEntries, insurancePayments]
         .map((result: any) => result.error)
@@ -172,7 +179,19 @@ function ReportsPage() {
 
   const buildRows = (key: ReportKey, reportData: any = data): any[] => {
     if (!reportData) return [];
-    const source = reportData;
+    const source = reportYear === "all" ? reportData : {
+      ...reportData,
+      loans: reportData.loans.filter((loan: any) => inYear(loan.loan_date, reportYear)),
+      loanOpenings: reportData.loanOpenings.filter((loan: any) => inYear(loan.loan_date ?? loan.effective_date, reportYear)),
+      savings: reportData.savings.filter((entry: any) => inYear(entry.entry_date, reportYear)),
+      benevolentEntries: reportData.benevolentEntries.filter((entry: any) => inYear(entry.entry_date, reportYear)),
+      fines: reportData.fines.filter((fine: any) => inYear(fine.fine_date, reportYear)),
+      sheets: reportData.sheets.filter((sheet: any) => inYear(sheet.collection_date, reportYear)),
+      entries: reportData.entries.filter((entry: any) => {
+        const sheet = reportData.sheets.find((sheet: any) => sheet.id === entry.collection_id);
+        return !!sheet && inYear(sheet.collection_date, reportYear);
+      }),
+    };
     switch (key) {
       case "members":
         return source.members.map((m: any) => ({
@@ -582,6 +601,23 @@ function ReportsPage() {
         actions={<div className="flex gap-2">
           <Button variant="outline" onClick={() => exportAll("xlsx")} disabled={isLoading}>
             <FileSpreadsheet className="w-4 h-4 mr-2" /> Full Excel
+
+            <Card className="p-4 mb-4 flex items-center justify-between gap-3">
+              <label htmlFor="all-report-year" className="text-sm font-medium">Report year</label>
+              <select
+                id="all-report-year"
+                className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                value={String(reportYear)}
+                onChange={(event) => {
+                  const year = event.target.value === "all" ? "all" : Number(event.target.value);
+                  setReportYear(year);
+                  if (year !== "all") setAnnualYear(year);
+                }}
+              >
+                <option value="all">All years</option>
+                {availableYears(data?.sheets?.map((sheet: any) => sheet.collection_date) ?? [], currentYear()).map((year) => <option key={year} value={String(year)}>{year}</option>)}
+              </select>
+            </Card> Full Excel
           </Button>
           <Button className="bg-navy text-white hover:bg-navy-2" onClick={() => exportAll("pdf")} disabled={isLoading}>
             <FileText className="w-4 h-4 mr-2" /> Full PDF

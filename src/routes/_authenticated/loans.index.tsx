@@ -16,6 +16,8 @@ import { calculateOutstandingBalanceFromData } from "@/lib/loan-balance";
 import { LoanActions } from "@/components/LoanActions";
 import { syncLoanIssuedPassbookEntry } from "@/lib/loan.functions";
 import { PageSkeleton, TableRowsSkeleton } from "@/components/loading-skeletons";
+import { filterLoans } from "@/lib/loan-filter";
+import { availableYears, currentYear, fetchAllRows } from "@/lib/year-utils";
 
 export const Route = createFileRoute("/_authenticated/loans/")({
   component: LoansAdmin,
@@ -40,19 +42,28 @@ function LoansAdmin() {
   const [removeFinesFor, setRemoveFinesFor] = useState<any>(null);
   const [rejectFor, setRejectFor] = useState<any>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [loanFilters, setLoanFilters] = useState({
+    search: "",
+    type: "all" as "all" | "regular" | "opening",
+    status: "all" as "all" | "outstanding" | "cleared" | "pending-approved",
+    year: "all" as "all" | number,
+  });
 
   const { data: loans = [], isLoading } = useQuery({
     queryKey: ["loans-all"],
     enabled: !!role && role !== "member",
     queryFn: async () => {
+      const paged = (table: string, select = "*") => fetchAllRows(async (from, to) => {
+        const result = await (supabase as any).from(table).select(select).range(from, to);
+        return { data: result.data, error: result.error };
+      });
       const [{ data: ls }, { data: profs }, { data: openings }, { data: repayments }, finesRes] = await Promise.all([
-        supabase.from("loans").select("*").order("created_at", { ascending: false }),
-        supabase.from("profiles").select("id, full_name, membership_no"),
-        (supabase as any).from("loan_opening_balances").select("*").order("loan_date", { ascending: false }),
-        (supabase as any).from("loan_repayments").select("loan_id, opening_loan_id, amount"),
-        (supabase as any).from("loan_fines").select("loan_id, amount, amount_paid, status"),
+        paged("loans").then((data) => ({ data })),
+        paged("profiles", "id, full_name, membership_no").then((data) => ({ data })),
+        paged("loan_opening_balances").then((data) => ({ data })),
+        paged("loan_repayments", "loan_id, opening_loan_id, amount").then((data) => ({ data })),
+        paged("loan_fines", "loan_id, amount, amount_paid, status").then((data) => ({ data })),
       ]);
-      if (finesRes.error) throw finesRes.error;
       const pmap = new Map((profs ?? []).map((p: any) => [p.id, p]));
       const repaymentsByLoan = new Map<string, { amount?: number | string | null }[]>();
       const repaymentsByOpeningLoan = new Map<string, { amount?: number | string | null }[]>();
@@ -207,6 +218,9 @@ function LoansAdmin() {
   if (loading || !role) return <PageSkeleton />;
   if (role === "member") return null;
   const canEdit = role === "super_admin" || role === "admin";
+  const filteredLoans = filterLoans(loans, loanFilters);
+  const filteredOutstanding = filteredLoans.reduce((sum: number, loan: any) => sum + Math.max(0, Number(loan.balance ?? 0)), 0);
+  const loanYears = availableYears(loans.map((loan: any) => loan.loan_date), currentYear());
 
   return (
     <div>
@@ -217,6 +231,41 @@ function LoansAdmin() {
             <Button onClick={() => setOpen(true)} size="lg" className="bg-navy text-white hover:bg-navy-2 shadow-md">+ New Loan</Button>
           </div>
         ) : undefined} />
+
+      <Card className="p-4 mb-4">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+          <div>
+            <Label className="text-xs uppercase tracking-wider">Search</Label>
+            <Input className="mt-1" placeholder="Name or membership number" value={loanFilters.search} onChange={(e) => setLoanFilters({ ...loanFilters, search: e.target.value })} />
+          </div>
+          <div>
+            <Label className="text-xs uppercase tracking-wider">Type</Label>
+            <Select value={loanFilters.type} onValueChange={(v) => setLoanFilters({ ...loanFilters, type: v as any })}>
+              <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">All</SelectItem><SelectItem value="regular">Regular</SelectItem><SelectItem value="opening">Opening</SelectItem></SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label className="text-xs uppercase tracking-wider">Status</Label>
+            <Select value={loanFilters.status} onValueChange={(v) => setLoanFilters({ ...loanFilters, status: v as any })}>
+              <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">All</SelectItem><SelectItem value="outstanding">Outstanding</SelectItem><SelectItem value="cleared">Cleared</SelectItem><SelectItem value="pending-approved">Pending-Approved</SelectItem></SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label className="text-xs uppercase tracking-wider">Year</Label>
+            <Select value={String(loanFilters.year)} onValueChange={(v) => setLoanFilters({ ...loanFilters, year: v === "all" ? "all" : Number(v) })}>
+              <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">All years</SelectItem>{loanYears.map((year) => <SelectItem key={year} value={String(year)}>{year}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+          <div className="flex items-end"><Button variant="outline" onClick={() => setLoanFilters({ search: "", type: "all", status: "all", year: "all" })}>Clear filters</Button></div>
+        </div>
+        <div className="mt-3 flex flex-wrap justify-between gap-2 text-sm">
+          <span>Showing {filteredLoans.length} of {loans.length} loans</span>
+          <span className="font-mono font-bold text-navy">Total outstanding: {fmtKES(filteredOutstanding)}</span>
+        </div>
+      </Card>
 
       <Card>
         <div className="overflow-x-auto">
@@ -233,8 +282,8 @@ function LoansAdmin() {
             </thead>
             <tbody>
               {isLoading && <TableRowsSkeleton cols={6} />}
-              {!isLoading && loans.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">No loans yet</td></tr>}
-              {loans.map((l: any) => {
+              {!isLoading && filteredLoans.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">{loans.length === 0 ? "No loans yet" : "No loans match the filters"}</td></tr>}
+              {filteredLoans.map((l: any) => {
                 const isOpening = !!l.__opening;
                 const cleared = Number(l.balance || 0) <= 0;
                 const hasFines = Number(l.outstanding_fines || 0) > 0;

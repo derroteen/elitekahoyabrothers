@@ -1,11 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { fmtKES } from "@/lib/format";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth-context";
 import { PageHeader } from "@/components/PageHeader";
 import { PassbookTable } from "@/components/PassbookTable";
+import { YearFilter } from "@/components/YearFilter";
+import { currentYear, fetchAllRows, inYear } from "@/lib/year-utils";
 import { fetchOpeningBalance, withBroughtForward } from "@/lib/opening-balances";
 import { fetchPassbookLoanRepayments, type PassbookLoanRepayment } from "@/lib/passbook-loan-display";
 
@@ -26,6 +28,7 @@ export const Route = createFileRoute("/_authenticated/my-passbook")({
 
 function MyPassbook() {
   const { user, profile } = useAuth();
+  const [year, setYear] = useState<"all" | number>(currentYear());
   const qc = useQueryClient();
 
   const { data: memberLoans = [] } = useQuery({
@@ -87,12 +90,13 @@ function MyPassbook() {
     queryKey: ["my-passbook", user?.id],
     enabled: !!user,
     queryFn: async () => {
-      const [entriesRes, opening] = await Promise.all([
-        supabase.from("passbook_entries").select("*, passbook_entry_loan_payments(*)").eq("member_id", user!.id).order("entry_date", { ascending: true }),
+      const [rawEntries, opening] = await Promise.all([
+        fetchAllRows(async (from, to) => {
+          const result = await supabase.from("passbook_entries").select("*, passbook_entry_loan_payments(*)").eq("member_id", user!.id).order("entry_date", { ascending: true }).range(from, to);
+          return { data: result.data, error: result.error };
+        }),
         fetchOpeningBalance(user!.id),
       ]);
-      if (entriesRes.error) throw entriesRes.error;
-      const rawEntries = entriesRes.data ?? [];
       const weeklyIds = Array.from(new Set(rawEntries.map((entry: any) => entry.weekly_entry_id).filter(Boolean)));
       let repayments: any[] = [];
       if (weeklyIds.length > 0) {
@@ -146,10 +150,17 @@ function MyPassbook() {
     };
   }, [user, qc]);
 
+  const shownEntries = year === "all" ? entries : entries.filter((entry: any) =>
+    !!entry.__brought_forward || inYear(entry.entry_date, year));
+
   return (
     <div>
       <PageHeader title="My Passbook" subtitle="Your savings ledger — starts from your Brought Forward balance" />
-      <PassbookTable entries={entries} loading={isLoading} memberName={profile?.full_name} membershipNo={profile?.membership_no ?? undefined} memberLoans={memberLoans} />
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <YearFilter dates={entries.map((entry: any) => entry.entry_date)} value={year} onChange={setYear} current={currentYear()} />
+        {year !== "all" && <span className="text-sm font-medium">Showing {year} only</span>}
+      </div>
+      <PassbookTable entries={shownEntries} loading={isLoading} memberName={profile?.full_name} membershipNo={profile?.membership_no ?? undefined} memberLoans={memberLoans} />
     </div>
   );
 }

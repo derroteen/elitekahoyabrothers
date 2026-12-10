@@ -14,6 +14,8 @@ import { fmtKES, fmtDate } from "@/lib/format";
 import { Trash2 } from "lucide-react";
 import { deleteWeeklyCollectionEntry } from "@/lib/entries.functions";
 import { PageSkeleton, TableRowsSkeleton } from "@/components/loading-skeletons";
+import { YearFilter } from "@/components/YearFilter";
+import { currentYear, fetchAllRows, inYear } from "@/lib/year-utils";
 
 export const Route = createFileRoute("/_authenticated/collections")({
   component: CollectionsPage,
@@ -30,14 +32,17 @@ function CollectionsPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [backfillingRepayments, setBackfillingRepayments] = useState(false);
   const [backfillingSavingsBenevolent, setBackfillingSavingsBenevolent] = useState(false);
+  const [collectionYear, setCollectionYear] = useState<"all" | number>(currentYear());
 
   const { data: sheets = [], isLoading } = useQuery({
     queryKey: ["collections-list"],
     enabled: !!role && role !== "member",
     queryFn: async () => {
-      const { data } = await (supabase.from("weekly_collections" as any) as any)
-        .select("*").order("collection_date", { ascending: false }).order("week_number", { ascending: false });
-      return (data ?? []) as any[];
+      return await fetchAllRows(async (from, to) => {
+        const result = await (supabase.from("weekly_collections" as any) as any)
+          .select("*").order("collection_date", { ascending: false }).order("week_number", { ascending: false }).range(from, to);
+        return { data: result.data, error: result.error };
+      });
     },
   });
 
@@ -47,6 +52,7 @@ function CollectionsPage() {
   if (role === "member") return null;
   const canEdit = role === "super_admin" || role === "admin";
   const canDelete = role === "super_admin" || role === "admin";
+  const shownSheets = collectionYear === "all" ? sheets : sheets.filter((sheet: any) => inYear(sheet.collection_date, collectionYear));
 
   const handleBackfillRepayments = async () => {
     setBackfillingRepayments(true);
@@ -111,6 +117,11 @@ function CollectionsPage() {
         }
       />
 
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <YearFilter dates={sheets.map((sheet: any) => sheet.collection_date)} value={collectionYear} onChange={setCollectionYear} current={currentYear()} />
+        {collectionYear !== "all" && <span className="text-sm font-medium">Showing {collectionYear} only</span>}
+      </div>
+
       <Card>
         <div className="overflow-x-auto">
           <table className="w-full text-sm min-w-[700px]">
@@ -127,8 +138,8 @@ function CollectionsPage() {
             </thead>
             <tbody>
               {isLoading && <TableRowsSkeleton cols={7} />}
-              {!isLoading && sheets.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">No collection sheets yet</td></tr>}
-              {sheets.map((s: any) => (
+              {!isLoading && shownSheets.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">{collectionYear === "all" ? "No collection sheets yet" : `No records for ${collectionYear} yet. `}<button className="underline" onClick={() => setCollectionYear("all")}>All years</button></td></tr>}
+              {shownSheets.map((s: any) => (
                 <tr key={s.id} className="border-b border-border last:border-0 hover:bg-muted/30">
                   <td className="px-4 py-3 font-semibold cursor-pointer" onClick={() => setActiveId(s.id)}>Week {s.week_number}</td>
                   <td className="px-4 py-3 cursor-pointer" onClick={() => setActiveId(s.id)}>{fmtDate(s.collection_date)}</td>

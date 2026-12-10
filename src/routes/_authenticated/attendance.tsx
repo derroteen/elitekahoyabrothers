@@ -15,6 +15,7 @@ import { fetchNonMemberIds, filterMembersOnly } from "@/lib/member-queries";
 import { exportCSV, exportXLSX, exportPDF, type Column } from "@/lib/exports";
 import { FileText, FileSpreadsheet, FileDown, Plus, Trash2 } from "lucide-react";
 import { deleteAttendanceEntry } from "@/lib/entries.functions";
+import { currentYear, fetchAllRows } from "@/lib/year-utils";
 
 export const Route = createFileRoute("/_authenticated/attendance")({
   component: AttendancePage,
@@ -57,8 +58,9 @@ function AttendancePage() {
   const canDelete = role === "super_admin" || role === "admin";
   const doDeleteEntry = useServerFn(deleteAttendanceEntry);
   const today = new Date();
-  const [year, setYear] = useState<number>(today.getFullYear());
+  const [year, setYear] = useState<"all" | number>(currentYear());
   const [month, setMonth] = useState<number>(today.getMonth() + 1);
+  const effectiveYear = year === "all" ? today.getFullYear() : year;
 
   const { data: members = [] } = useQuery({
     queryKey: ["attendance-members"],
@@ -75,9 +77,10 @@ function AttendancePage() {
 
   const { data: sheet, refetch: refetchSheet } = useQuery({
     queryKey: ["attendance-sheet", year, month],
+    enabled: year !== "all",
     queryFn: async () => {
       const { data } = await supabase.from("attendance_sheets")
-        .select("*").eq("year", year).eq("month", month).maybeSingle();
+        .select("*").eq("year", year as number).eq("month", month).maybeSingle();
       return data as Sheet | null;
     },
   });
@@ -95,12 +98,12 @@ function AttendancePage() {
   // Get all entries for current year/month (all sheets) to check for used apologies
   const { data: allMonthlyEntries = [] } = useQuery({
     queryKey: ["all-monthly-entries", year, month],
-    enabled: true,
+    enabled: year !== "all",
     queryFn: async () => {
       const { data: sheets } = await supabase
         .from("attendance_sheets")
         .select("id")
-        .eq("year", year)
+        .eq("year", year as number)
         .eq("month", month);
       if (!sheets || sheets.length === 0) return [];
       const { data: entries } = await supabase
@@ -126,12 +129,12 @@ function AttendancePage() {
     mutationFn: async () => {
       // Build default Thursdays (or first Sunday) — pick all Sundays of the month as common chama meeting day
       const dates: string[] = [];
-      const last = new Date(year, month, 0).getDate();
+      const last = new Date(effectiveYear, month, 0).getDate();
       for (let d = 1; d <= last; d++) {
-        const dt = new Date(year, month - 1, d);
+        const dt = new Date(effectiveYear, month - 1, d);
         if (dt.getDay() === 0) dates.push(dt.toISOString().slice(0, 10)); // Sundays
       }
-      const { error } = await supabase.from("attendance_sheets").insert({ year, month, week_dates: dates });
+      const { error } = await supabase.from("attendance_sheets").insert({ year: effectiveYear, month, week_dates: dates });
       if (error) throw error;
     },
     onSuccess: () => { toast.success("Sheet created"); refetchSheet(); },
@@ -218,7 +221,10 @@ function AttendancePage() {
         <div className="flex flex-wrap gap-3 items-end">
           <div>
             <Label className="text-xs">Year</Label>
-            <Input type="number" className="w-24" value={year} onChange={e => setYear(Number(e.target.value))} />
+            <select className="h-9 rounded-md border border-input bg-background px-3 text-sm" value={String(year)} onChange={e => setYear(e.target.value === "all" ? "all" : Number(e.target.value))}>
+              <option value="all">All years</option>
+              {[2028,2027,2026,2025].map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
           </div>
           <div>
             <Label className="text-xs">Month</Label>
@@ -263,7 +269,7 @@ function AttendancePage() {
                 ))}
                 {sheet.week_dates.length < 5 && (
                   <Button variant="outline" size="sm" onClick={() => {
-                    const today = new Date(year, month-1, 1).toISOString().slice(0,10);
+                    const today = new Date(effectiveYear, month-1, 1).toISOString().slice(0,10);
                     updateWeekDates.mutate([...sheet.week_dates, today]);
                   }}><Plus className="w-3 h-3 mr-1" />Add Week</Button>
                 )}

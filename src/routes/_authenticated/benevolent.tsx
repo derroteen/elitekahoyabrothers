@@ -16,6 +16,8 @@ import { exportCSV, exportXLSX, exportPDF, type Column } from "@/lib/exports";
 import { Pencil, Trash2 } from "lucide-react";
 import { deleteBenevolentEntry } from "@/lib/entries.functions";
 import { PageSkeleton, TableRowsSkeleton } from "@/components/loading-skeletons";
+import { YearFilter } from "@/components/YearFilter";
+import { currentYear, fetchAllRows, inYear } from "@/lib/year-utils";
 
 export const Route = createFileRoute("/_authenticated/benevolent")({
   component: BenevolentLedger,
@@ -43,6 +45,7 @@ function BenevolentLedger() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Entry | null>(null);
   const [filters, setFilters] = useState({ type: "all", from: "", to: "" });
+  const [benevolentYear, setBenevolentYear] = useState<"all" | number>(currentYear());
 
   const isStaff = role === "super_admin" || role === "admin" || role === "auditor";
   const canEdit = role === "super_admin" || role === "admin";
@@ -72,15 +75,19 @@ function BenevolentLedger() {
   const { data: entries = [], isLoading } = useQuery({
     queryKey: ["benevolent-entries", memberId],
     enabled: !!memberId,
-    queryFn: async () => (await supabase.from("benevolent_entries").select("*").eq("member_id", memberId).order("entry_date").order("created_at")).data as Entry[] ?? [],
+    queryFn: async () => await fetchAllRows(async (from, to) => {
+      const result = await supabase.from("benevolent_entries").select("*").eq("member_id", memberId).order("entry_date").order("created_at").range(from, to);
+      return { data: result.data as Entry[] | null, error: result.error };
+    }),
   });
 
   const filtered = useMemo(() => entries.filter((e) => {
     if (filters.type !== "all" && e.transaction_type !== filters.type) return false;
     if (filters.from && e.entry_date < filters.from) return false;
     if (filters.to && e.entry_date > filters.to) return false;
+    if (benevolentYear !== "all" && !inYear(e.entry_date, benevolentYear)) return false;
     return true;
-  }), [entries, filters]);
+  }), [entries, filters, benevolentYear]);
 
   const totals = useMemo(() => {
     const c = filtered.reduce((s, e) => s + Number(e.contribution || 0), 0);
@@ -88,6 +95,10 @@ function BenevolentLedger() {
     const bal = entries.at(-1)?.balance ?? Number(opening?.opening_benevolent ?? 0);
     return { contributions: c, withdrawals: w, balance: bal };
   }, [filtered, entries, opening]);
+  const broughtForward = benevolentYear === "all" ? 0 : (
+    entries.filter((entry) => entry.entry_date < `${benevolentYear}-01-01`).at(-1)?.balance
+    ?? Number(opening?.opening_benevolent ?? 0)
+  );
 
   const member = members.find((m: any) => m.id === memberId);
 
@@ -110,7 +121,7 @@ function BenevolentLedger() {
 
   const exportRows = filtered.map((e) => ({
     Date: fmtDate(e.entry_date),
-    Type: TX_LABEL[e.transaction_type],
+    Type: TX_LABEL[e.transaction_type as TxType],
     Contribution: Number(e.contribution).toFixed(2),
     Withdrawal: Number(e.withdrawal).toFixed(2),
     Description: e.description ?? "",
@@ -163,6 +174,10 @@ function BenevolentLedger() {
             <div><Label className="text-xs uppercase tracking-wider">To</Label><Input type="date" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} className="mt-1" /></div>
           </div>
         </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <YearFilter dates={entries.map((entry) => entry.entry_date)} value={benevolentYear} onChange={setBenevolentYear} current={currentYear()} />
+          {benevolentYear !== "all" && <span className="text-sm font-medium">Showing {benevolentYear} only</span>}
+        </div>
       </Card>
 
       {memberId && (
@@ -204,11 +219,12 @@ function BenevolentLedger() {
                     </tr>
                   )}
                   {isLoading && <TableRowsSkeleton cols={canEdit ? 7 : 6} />}
-                  {!isLoading && filtered.length === 0 && <tr><td colSpan={canEdit ? 7 : 6} className="p-6 text-center text-muted-foreground">No entries</td></tr>}
+                  {!isLoading && filtered.length === 0 && <tr><td colSpan={canEdit ? 7 : 6} className="p-6 text-center text-muted-foreground">{benevolentYear === "all" ? "No entries" : `No records for ${benevolentYear} yet. `}{benevolentYear !== "all" && <button className="underline" onClick={() => setBenevolentYear("all")}>All years</button>}</td></tr>}
+                  {benevolentYear !== "all" && memberId && <tr className="border-t border-border bg-muted/30"><td className="px-3 py-2 font-medium" colSpan={4}>Brought forward from before {benevolentYear}</td><td className="px-3 py-2 text-right font-bold">{broughtForward.toFixed(2)}</td><td colSpan={canEdit ? 2 : 1}></td></tr>}
                   {filtered.map((e) => (
                     <tr key={e.id} className="border-t border-border">
                       <td className="px-3 py-2">{fmtDate(e.entry_date)}</td>
-                      <td className="px-3 py-2 text-xs">{TX_LABEL[e.transaction_type]}{e.source === "weekly" && <span className="ml-1 text-[9px] text-muted-foreground">(Weekly)</span>}</td>
+                      <td className="px-3 py-2 text-xs">{TX_LABEL[e.transaction_type as TxType]}{e.source === "weekly" && <span className="ml-1 text-[9px] text-muted-foreground">(Weekly)</span>}</td>
                       <td className="px-3 py-2 text-right">{Number(e.contribution).toFixed(2)}</td>
                       <td className="px-3 py-2 text-right text-red-700">{Number(e.withdrawal).toFixed(2)}</td>
                       <td className="px-3 py-2 text-xs text-muted-foreground">{e.description ?? ""}</td>

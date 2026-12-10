@@ -17,6 +17,7 @@ import { exportCSV, exportXLSX, exportPDF, type Column } from "@/lib/exports";
 import { Pencil, Trash2, FileText, FileSpreadsheet, FileDown } from "lucide-react";
 import { deleteWeeklyExpenditure } from "@/lib/entries.functions";
 import { Skeleton } from "@/components/ui/skeleton";
+import { fetchAllRows } from "@/lib/year-utils";
 
 export const Route = createFileRoute("/_authenticated/weekly-expenditures")({
   component: WeeklyExpendituresPage,
@@ -83,9 +84,10 @@ function WeeklyExpendituresPage() {
       if (filters.from) q = q.gte("expenditure_date", filters.from);
       if (filters.to) q = q.lte("expenditure_date", filters.to);
 
-      const { data, error } = await q;
-      if (error) throw error;
-      const list = (data as any[]) as Expenditure[];
+      const list = await fetchAllRows(async (from, to) => {
+        const result = await q.range(from, to);
+        return { data: result.data, error: result.error };
+      }) as Expenditure[];
 
       // Resolve recorder names from profiles
       const ids = Array.from(new Set(list.map((r) => r.recorded_by).filter(Boolean))) as string[];
@@ -193,7 +195,10 @@ function WeeklyExpendituresPage() {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           <div>
             <Label className="text-xs">Year</Label>
-            <Input type="number" value={filters.year} onChange={(e) => setFilters({ ...filters, year: e.target.value })} />
+            <select className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm" value={filters.year} onChange={(e) => setFilters({ ...filters, year: e.target.value })}>
+              <option value="">All years</option>
+              {Array.from(new Set([Number(today.getFullYear()), ...rows.map((row) => Number(row.year)).filter(Number.isFinite)])).sort((a,b)=>b-a).map((year) => <option key={year} value={String(year)}>{year}</option>)}
+            </select>
           </div>
           <div>
             <Label className="text-xs">Week #</Label>
@@ -227,6 +232,7 @@ function WeeklyExpendituresPage() {
           </div>
         </div>
       </Card>
+      {filters.year && <div className="mb-3 text-sm font-medium">Showing {filters.year} only</div>}
 
       {/* Weekly Financial Summary */}
       {showSummary && summary && (
@@ -289,7 +295,7 @@ function WeeklyExpendituresPage() {
                 </TableRow>
               ))}
               {!isLoading && rows.length === 0 && (
-                <TableRow><TableCell colSpan={canEdit ? 7 : 6} className="text-center text-muted-foreground py-6">No expenditures found for these filters</TableCell></TableRow>
+                <TableRow><TableCell colSpan={canEdit ? 7 : 6} className="text-center text-muted-foreground py-6">{filters.year ? `No records for ${filters.year} yet. ` : "No expenditures found for these filters"}{filters.year && <button className="underline" onClick={() => setFilters({ ...filters, year: "" })}>All years</button>}</TableCell></TableRow>
               )}
               {rows.map((r) => (
                 <TableRow key={r.id}>

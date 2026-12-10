@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth-context";
@@ -6,6 +7,8 @@ import { PageHeader, Card } from "@/components/PageHeader";
 import { fmtKES, fmtDate } from "@/lib/format";
 import { fetchOpeningBalance } from "@/lib/opening-balances";
 import { TableRowsSkeleton } from "@/components/loading-skeletons";
+import { YearFilter } from "@/components/YearFilter";
+import { currentYear, fetchAllRows, inYear } from "@/lib/year-utils";
 
 export const Route = createFileRoute("/_authenticated/my-weekly")({
   component: MyWeekly,
@@ -14,6 +17,7 @@ export const Route = createFileRoute("/_authenticated/my-weekly")({
 
 function MyWeekly() {
   const { user } = useAuth();
+  const [year, setYear] = useState<"all" | number>(currentYear());
 
   const { data: opening } = useQuery({
     queryKey: ["my-weekly-opening", user?.id],
@@ -25,12 +29,14 @@ function MyWeekly() {
     queryKey: ["my-weekly", user?.id],
     enabled: !!user,
     queryFn: async () => {
-      const { data, error } = await supabase
+      const list = await fetchAllRows(async (from, to) => {
+        const result = await supabase
         .from("weekly_collection_entries")
         .select("id, savings, loan_refund, insurance, benevolent_fund, fine, total, remarks, collection_id, weekly_collections(week_number, collection_date)")
-        .eq("member_id", user!.id);
-      if (error) throw error;
-      const list = (data ?? []) as any[];
+        .eq("member_id", user!.id)
+        .range(from, to);
+        return { data: result.data, error: result.error };
+      });
       // Sort ascending so we can compute a running cumulative savings balance
       list.sort((a, b) => {
         const da = a.weekly_collections?.collection_date ?? "";
@@ -50,10 +56,14 @@ function MyWeekly() {
     running += Number(r.savings ?? 0);
     return { ...r, cumulative_savings: running };
   });
+  const shown = year === "all" ? enriched : enriched.filter((row: any) => inYear(row.weekly_collections?.collection_date, year));
+  const broughtForward = year === "all" ? 0 : openingSavings + enriched
+    .filter((row: any) => (row.weekly_collections?.collection_date ?? "") < `${year}-01-01`)
+    .reduce((sum: number, row: any) => sum + Number(row.savings ?? 0), 0);
   // Display newest first
-  const display = [...enriched].reverse();
+  const display = [...shown].reverse();
 
-  const totals = rows.reduce(
+  const totals = shown.reduce(
     (t, r) => ({
       savings: t.savings + Number(r.savings ?? 0),
       loan_refund: t.loan_refund + Number(r.loan_refund ?? 0),
@@ -73,6 +83,10 @@ function MyWeekly() {
         title="My Weekly Contributions"
         subtitle={`Opening savings: ${fmtKES(openingSavings)} · Cumulative savings balance: ${fmtKES(currentSavingsBalance)}`}
       />
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <YearFilter dates={rows.map((row: any) => row.weekly_collections?.collection_date)} value={year} onChange={setYear} current={currentYear()} />
+        {year !== "all" && <span className="text-sm font-medium">Showing {year} only</span>}
+      </div>
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm font-mono min-w-[880px]">
@@ -93,15 +107,15 @@ function MyWeekly() {
               {isLoading && <TableRowsSkeleton cols={9} />}
               {!isLoading && display.length === 0 && (
                 <>
-                  {openingSavings > 0 && (
+                  {year !== "all" && (
                     <tr className="border-t border-border bg-amber-50/40">
-                      <td className="px-3 py-2 italic" colSpan={2}>Brought Forward Balance</td>
+                      <td className="px-3 py-2 italic" colSpan={2}>Brought forward from before {year}</td>
                       <td className="px-3 py-2 text-right">—</td>
-                      <td className="px-3 py-2 text-right font-bold text-navy">{Number(openingSavings).toFixed(2)}</td>
+                      <td className="px-3 py-2 text-right font-bold text-navy">{Number(broughtForward).toFixed(2)}</td>
                       <td className="px-3 py-2 text-right" colSpan={5}>—</td>
                     </tr>
                   )}
-                  <tr><td colSpan={9} className="p-6 text-center text-muted-foreground">No weekly contributions on file yet</td></tr>
+                  <tr><td colSpan={9} className="p-6 text-center text-muted-foreground">{year === "all" ? "No weekly contributions on file yet" : `No records for ${year} yet. `}{year !== "all" && <button className="underline" onClick={() => setYear("all")}>All years</button>}</td></tr>
                 </>
               )}
               {display.map((r: any) => (

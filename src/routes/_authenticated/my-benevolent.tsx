@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth-context";
@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { fmtKES, fmtDate } from "@/lib/format";
 import { exportCSV, exportXLSX, exportPDF, type Column } from "@/lib/exports";
 import { TableRowsSkeleton } from "@/components/loading-skeletons";
+import { YearFilter } from "@/components/YearFilter";
+import { currentYear, fetchAllRows, inYear } from "@/lib/year-utils";
 
 export const Route = createFileRoute("/_authenticated/my-benevolent")({
   component: MyBenevolent,
@@ -16,6 +18,7 @@ export const Route = createFileRoute("/_authenticated/my-benevolent")({
 
 function MyBenevolent() {
   const { user, profile } = useAuth();
+  const [year, setYear] = useState<"all" | number>(currentYear());
 
   const { data: opening } = useQuery({
     queryKey: ["my-benevolent-opening", user?.id],
@@ -26,15 +29,19 @@ function MyBenevolent() {
   const { data: entries = [], isLoading } = useQuery({
     queryKey: ["my-benevolent", user?.id],
     enabled: !!user,
-    queryFn: async () => (await supabase.from("benevolent_entries").select("*").eq("member_id", user!.id).order("entry_date").order("created_at")).data ?? [],
+    queryFn: async () => await fetchAllRows(async (from, to) => {
+      const result = await supabase.from("benevolent_entries").select("*").eq("member_id", user!.id).order("entry_date").order("created_at").range(from, to);
+      return { data: result.data, error: result.error };
+    }),
   });
 
   const totals = useMemo(() => {
-    const c = entries.reduce((s: number, e: any) => s + Number(e.contribution || 0), 0);
-    const w = entries.reduce((s: number, e: any) => s + Number(e.withdrawal || 0), 0);
+    const shown = year === "all" ? entries : entries.filter((entry: any) => inYear(entry.entry_date, year));
+    const c = shown.reduce((s: number, e: any) => s + Number(e.contribution || 0), 0);
+    const w = shown.reduce((s: number, e: any) => s + Number(e.withdrawal || 0), 0);
     const bal = (entries.at(-1) as any)?.balance ?? Number(opening?.opening_benevolent ?? 0);
     return { c, w, bal };
-  }, [entries, opening]);
+  }, [entries, opening, year]);
 
   const cols: Column[] = [
     { header: "Date", key: "Date" },
@@ -43,7 +50,9 @@ function MyBenevolent() {
     { header: "Description", key: "Description" },
     { header: "Balance", key: "Balance", align: "right" },
   ];
-  const rows = entries.map((e: any) => ({
+  const shownEntries = year === "all" ? entries : entries.filter((entry: any) => inYear(entry.entry_date, year));
+  const broughtForward = year === "all" ? 0 : entries.filter((entry: any) => entry.entry_date < `${year}-01-01`).at(-1)?.balance ?? Number(opening?.opening_benevolent ?? 0);
+  const rows = shownEntries.map((e: any) => ({
     Date: fmtDate(e.entry_date),
     Contribution: Number(e.contribution).toFixed(2),
     Withdrawal: Number(e.withdrawal).toFixed(2),
@@ -55,6 +64,10 @@ function MyBenevolent() {
   return (
     <div>
       <PageHeader title="My Benevolent Fund" subtitle={`Current balance: ${fmtKES(totals.bal)}`} />
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <YearFilter dates={entries.map((entry: any) => entry.entry_date)} value={year} onChange={setYear} current={currentYear()} />
+        {year !== "all" && <span className="text-sm font-medium">Showing {year} only</span>}
+      </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
         <Card className="p-4"><div className="text-[10px] uppercase tracking-wider text-muted-foreground">Total Contributions</div><div className="font-mono text-xl mt-1">{fmtKES(totals.c)}</div></Card>
@@ -89,8 +102,9 @@ function MyBenevolent() {
                 </tr>
               )}
               {isLoading && <TableRowsSkeleton cols={5} />}
-              {!isLoading && entries.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-muted-foreground">No entries yet</td></tr>}
-              {entries.map((e: any) => (
+              {!isLoading && shownEntries.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-muted-foreground">{year === "all" ? "No entries yet" : `No records for ${year} yet. `}{year !== "all" && <button className="underline" onClick={() => setYear("all")}>All years</button>}</td></tr>}
+              {year !== "all" && <tr className="border-t border-border bg-muted/30"><td className="px-3 py-2 font-medium" colSpan={4}>Brought forward from before {year}</td><td className="px-3 py-2 text-right font-bold">{Number(broughtForward).toFixed(2)}</td></tr>}
+              {shownEntries.map((e: any) => (
                 <tr key={e.id} className="border-t border-border">
                   <td className="px-3 py-2">{fmtDate(e.entry_date)}</td>
                   <td className="px-3 py-2 text-right">{Number(e.contribution).toFixed(2)}</td>

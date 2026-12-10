@@ -17,6 +17,8 @@ import { createManualPassbookEntry, updatePassbookEntry, deletePassbookEntry, up
 import { forceDeletePassbookEntry } from "@/lib/entries.functions";
 import { PageSkeleton } from "@/components/loading-skeletons";
 import { fetchPassbookLoanRepayments } from "@/lib/passbook-loan-display";
+import { YearFilter } from "@/components/YearFilter";
+import { currentYear, fetchAllRows, inYear } from "@/lib/year-utils";
 
 export const Route = createFileRoute("/_authenticated/passbook")({
   component: PassbookAdmin,
@@ -65,6 +67,7 @@ function PassbookAdmin() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [memberId, setMemberId] = useState<string>("");
+  const [passbookYear, setPassbookYear] = useState<"all" | number>(currentYear());
   const [open, setOpen] = useState(false);
   const [editEntry, setEditEntry] = useState<any>(null);
   const [editOpening, setEditOpening] = useState<boolean>(false);
@@ -160,12 +163,13 @@ function PassbookAdmin() {
     enabled: !!memberId && isStaff,
     queryFn: async () => {
       const { fetchOpeningBalance, withBroughtForward } = await import("@/lib/opening-balances");
-      const [entriesRes, opening] = await Promise.all([
-        supabase.from("passbook_entries").select("*, passbook_entry_loan_payments(*)").eq("member_id", memberId).order("entry_date", { ascending: true }),
+      const [rawEntries, opening] = await Promise.all([
+        fetchAllRows(async (from, to) => {
+          const result = await supabase.from("passbook_entries").select("*, passbook_entry_loan_payments(*)").eq("member_id", memberId).order("entry_date", { ascending: true }).range(from, to);
+          return { data: result.data, error: result.error };
+        }),
         fetchOpeningBalance(memberId),
       ]);
-      if (entriesRes.error) throw entriesRes.error;
-      const rawEntries = entriesRes.data ?? [];
       const weeklyIds = Array.from(new Set(rawEntries.map((entry: any) => entry.weekly_entry_id).filter(Boolean)));
       let repayments: any[] = [];
       if (weeklyIds.length > 0) {
@@ -199,6 +203,8 @@ function PassbookAdmin() {
   const selectedMember = members.find((m: any) => m.id === memberId);
   const canEdit = role === "super_admin" || role === "admin";
   const canDelete = role === "super_admin" || role === "admin";
+  const shownEntries = passbookYear === "all" ? entries : entries.filter((entry: any) =>
+    !!entry.__brought_forward || inYear(entry.entry_date, passbookYear));
 
   const doForceDelete = useServerFn(forceDeletePassbookEntry);
   const doDelete = useServerFn(deletePassbookEntry);
@@ -250,9 +256,13 @@ function PassbookAdmin() {
           </SelectContent>
         </Select>
       </Card>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <YearFilter dates={entries.map((entry: any) => entry.entry_date)} value={passbookYear} onChange={setPassbookYear} current={currentYear()} />
+        {passbookYear !== "all" && <span className="text-sm font-medium">Showing {passbookYear} only</span>}
+      </div>
 
       {memberId && (
-        <PassbookTable entries={entries} loading={isLoading} memberName={selectedMember?.full_name} membershipNo={selectedMember?.membership_no ?? undefined} memberLoans={memberLoans} displayLoans={displayLoans} canEdit={canEdit} canDelete={canDelete} onEdit={handleEditEntry} onDelete={onDeleteEntry} />
+        <PassbookTable entries={shownEntries} loading={isLoading} memberName={selectedMember?.full_name} membershipNo={selectedMember?.membership_no ?? undefined} memberLoans={memberLoans} displayLoans={displayLoans} canEdit={canEdit} canDelete={canDelete} onEdit={handleEditEntry} onDelete={onDeleteEntry} />
       )}
 
       <NewEntryDialog open={open} onOpenChange={setOpen} memberId={memberId} latestDate={entries.at(-1)?.entry_date} memberLoans={memberLoans} onCreated={() => {

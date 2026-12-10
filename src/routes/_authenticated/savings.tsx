@@ -15,6 +15,8 @@ import { fmtKES, fmtDate } from "@/lib/format";
 import { Pencil, Trash2 } from "lucide-react";
 import { deleteSavingsEntry } from "@/lib/entries.functions";
 import { PageSkeleton, TableRowsSkeleton } from "@/components/loading-skeletons";
+import { YearFilter } from "@/components/YearFilter";
+import { currentYear, fetchAllRows, inYear } from "@/lib/year-utils";
 
 export const Route = createFileRoute("/_authenticated/savings")({
   component: SavingsAdmin,
@@ -35,6 +37,7 @@ function SavingsAdmin() {
   const [memberId, setMemberId] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Entry | null>(null);
+  const [savingsYear, setSavingsYear] = useState<"all" | number>(currentYear());
 
   const isStaff = role === "super_admin" || role === "admin" || role === "auditor";
   const canEdit = role === "super_admin" || role === "admin";
@@ -55,7 +58,10 @@ function SavingsAdmin() {
   const { data: entries = [], isLoading } = useQuery({
     queryKey: ["savings", memberId],
     enabled: !!memberId && isStaff,
-    queryFn: async () => (await supabase.from("savings_entries").select("*").eq("member_id", memberId).order("entry_date", { ascending: true }).order("created_at", { ascending: true })).data as Entry[] ?? [],
+    queryFn: async () => await fetchAllRows(async (from, to) => {
+      const result = await supabase.from("savings_entries").select("*").eq("member_id", memberId).order("entry_date", { ascending: true }).order("created_at", { ascending: true }).range(from, to);
+      return { data: result.data as Entry[] | null, error: result.error };
+    }),
   });
 
   useEffect(() => { if (!loading && role && !isStaff) navigate({ to: "/dashboard" }); }, [loading, role, isStaff, navigate]);
@@ -64,6 +70,10 @@ function SavingsAdmin() {
   if (!isStaff) return null;
 
   const latestBal = entries.at(-1)?.balance ?? 0;
+  const shownEntries = savingsYear === "all" ? entries : entries.filter((entry) => inYear(entry.entry_date, savingsYear));
+  const broughtForward = savingsYear === "all" ? 0 : entries
+    .filter((entry) => entry.entry_date < `${savingsYear}-01-01`)
+    .at(-1)?.balance ?? 0;
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["savings", memberId] });
 
@@ -90,12 +100,25 @@ function SavingsAdmin() {
       <PageHeader title="Savings" subtitle="Member savings transactions"
         actions={canEdit && memberId ? <Button onClick={() => { setEditing(null); setOpen(true); }} className="bg-navy text-white hover:bg-navy-2">+ New Entry</Button> : undefined} />
       <Card className="p-4 mb-4">
-        <Label className="text-xs uppercase tracking-wider">Member</Label>
-        <Select value={memberId} onValueChange={setMemberId}>
-          <SelectTrigger className="max-w-md mt-1"><SelectValue placeholder="Choose…" /></SelectTrigger>
-          <SelectContent>{members.map((m: any) => <SelectItem key={m.id} value={m.id}>{m.membership_no} · {m.full_name}</SelectItem>)}</SelectContent>
-        </Select>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex-1 max-w-md">
+            <Label className="text-xs uppercase tracking-wider">Member</Label>
+            <Select value={memberId} onValueChange={setMemberId}>
+              <SelectTrigger className="mt-1"><SelectValue placeholder="Choose…" /></SelectTrigger>
+              <SelectContent>{members.map((m: any) => <SelectItem key={m.id} value={m.id}>{m.membership_no} · {m.full_name}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+          <YearFilter dates={entries.map((entry) => entry.entry_date)} value={savingsYear} onChange={setSavingsYear} current={currentYear()} />
+        </div>
+        {savingsYear !== "all" && <div className="mt-2 text-sm font-medium">Showing {savingsYear} only</div>}
       </Card>
+      {memberId && (
+        savingsYear !== "all" && <div className="grid grid-cols-3 gap-3 mb-3">
+          <Card className="p-3"><div className="text-xs text-muted-foreground">Year deposits</div><div className="font-mono font-bold">{shownEntries.reduce((sum, entry) => sum + Number(entry.amount ?? 0) + Number(entry.bonus ?? 0), 0).toFixed(2)}</div></Card>
+          <Card className="p-3"><div className="text-xs text-muted-foreground">Year withdrawals</div><div className="font-mono font-bold">{shownEntries.reduce((sum, entry) => sum + Number(entry.withdrawal ?? 0), 0).toFixed(2)}</div></Card>
+          <Card className="p-3"><div className="text-xs text-muted-foreground">Closing balance</div><div className="font-mono font-bold">{shownEntries.at(-1)?.balance ?? broughtForward.toFixed(2)}</div></Card>
+        </div>
+      )}
       {memberId && (
         <Card>
           <div className="overflow-x-auto -webkit-overflow-scrolling-touch">
@@ -112,8 +135,9 @@ function SavingsAdmin() {
               </tr></thead>
               <tbody>
                 {isLoading && <TableRowsSkeleton cols={canEdit ? 8 : 7} />}
-                {!isLoading && entries.length === 0 && <tr><td colSpan={canEdit ? 8 : 7} className="p-6 text-center text-muted-foreground">No savings</td></tr>}
-                {entries.map((e) => (
+                {!isLoading && shownEntries.length === 0 && <tr><td colSpan={canEdit ? 8 : 7} className="p-6 text-center text-muted-foreground">{savingsYear === "all" ? "No savings" : `No records for ${savingsYear} yet. `}{savingsYear !== "all" && <button className="underline" onClick={() => setSavingsYear("all")}>All years</button>}</td></tr>}
+                {savingsYear !== "all" && memberId && <tr className="border-t border-border bg-muted/30"><td className="px-3 py-2 font-medium" colSpan={5}>Brought forward from before {savingsYear}</td><td className="px-3 py-2 text-right font-bold whitespace-nowrap">{broughtForward.toFixed(2)}</td><td colSpan={canEdit ? 2 : 1}></td></tr>}
+                {shownEntries.map((e) => (
                   <tr key={e.id} className="border-t border-border">
                     <td className="px-3 py-2 whitespace-nowrap">{fmtDate(e.entry_date)}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">{Number(e.amount).toFixed(2)}</td>
