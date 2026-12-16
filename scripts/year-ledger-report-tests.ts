@@ -10,6 +10,7 @@ import {
 import { filterLoans, loanFilterCounts } from "../src/lib/loan-filter.ts";
 import { broughtForwardBalance, ledgerYearTotals } from "../src/lib/ledger-utils.ts";
 import { savingsReport, benevolentReport, loanRegisterReport, fineReport } from "../src/lib/report-utils.ts";
+import { buildLoanStatusReport } from "../src/lib/loan-status-report.ts";
 
 assert.equal(FISCAL_YEAR_START_MONTH, 1);
 assert.equal(yearOf("2026-12-31"), 2026);
@@ -98,6 +99,102 @@ const fine2027 = fineReport(fines, 2027);
 assert.equal(fine2027.priorOutstanding, 60);
 assert.equal(fine2027.totals.charged, 50);
 assert.equal(fine2027.totals.paid, 20);
+
+const statusLoans = [
+  { id: "outstanding", member_id: "a", loan_date: "2025-06-01", amount_borrowed: 900, total_repayable: 1000, status: "active" },
+  { id: "cleared-later", member_id: "b", loan_date: "2024-12-01", amount_borrowed: 200, total_repayable: 200, status: "active" },
+  { id: "overpaid", member_id: "c", loan_date: "2025-02-01", amount_borrowed: 100, total_repayable: 100, status: "completed" },
+  { id: "pending", member_id: "d", loan_date: "2025-03-01", amount_borrowed: 500, total_repayable: 500, status: "approved" },
+];
+const statusOpenings = [
+  { id: "opening-cleared", member_id: "e", loan_date: "2023-01-01", total_repayable: 300, status: "active" },
+];
+const statusRepayments = [
+  { loan_id: "outstanding", payment_date: "2025-07-01", amount: 400 },
+  { loan_id: "cleared-later", payment_date: "2025-01-15", amount: 100 },
+  { loan_id: "cleared-later", payment_date: "2026-02-10", amount: 100 },
+  { loan_id: "overpaid", payment_date: "2025-03-01", amount: 120 },
+  { opening_loan_id: "opening-cleared", payment_date: "2024-04-01", amount: 100 },
+  { opening_loan_id: "opening-cleared", payment_date: "2024-05-01", amount: 200 },
+];
+const statusFines = [
+  { loan_id: "outstanding", amount: 100, amount_paid: 25, status: "active" },
+];
+const statusProfiles = ["a", "b", "c", "d", "e"].map((id) => ({
+  id,
+  full_name: `Member ${id}`,
+  membership_no: `EKB-${id}`,
+}));
+const allStatusFilters = { search: "", type: "all" as const, status: "all" as const, year: "all" as const };
+const statusReport = buildLoanStatusReport(
+  statusLoans,
+  statusOpenings,
+  statusRepayments,
+  statusFines,
+  statusProfiles,
+  allStatusFilters,
+);
+assert.equal(statusReport.allLoans.length, 5);
+assert.equal(
+  statusReport.summaries.outstanding.loans +
+    statusReport.summaries.cleared.loans +
+    statusReport.summaries["pending-approved"].loans,
+  statusReport.grandTotal.loans,
+);
+assert.equal(statusReport.summaries.outstanding.loans, 1);
+assert.equal(statusReport.summaries.cleared.loans, 3);
+assert.equal(statusReport.summaries["pending-approved"].loans, 1);
+assert.equal(statusReport.grandTotal.loans, 5);
+assert.equal(statusReport.grandTotal.total_repayable, 2100);
+assert.equal(statusReport.grandTotal.total_paid, 1020);
+assert.equal(statusReport.grandTotal.outstanding, 1100);
+assert.equal(
+  statusReport.summaries.outstanding.total_repayable +
+    statusReport.summaries.cleared.total_repayable +
+    statusReport.summaries["pending-approved"].total_repayable,
+  statusReport.grandTotal.total_repayable,
+);
+assert.equal(
+  statusReport.summaries.outstanding.total_paid +
+    statusReport.summaries.cleared.total_paid +
+    statusReport.summaries["pending-approved"].total_paid,
+  statusReport.grandTotal.total_paid,
+);
+assert.equal(
+  statusReport.summaries.outstanding.outstanding +
+    statusReport.summaries.cleared.outstanding +
+    statusReport.summaries["pending-approved"].outstanding,
+  statusReport.grandTotal.outstanding,
+);
+assert.equal(statusReport.typeSummaries.regular.loans + statusReport.typeSummaries.opening.loans, statusReport.grandTotal.loans);
+assert.equal(statusReport.typeSummaries.regular.total_repayable + statusReport.typeSummaries.opening.total_repayable, statusReport.grandTotal.total_repayable);
+assert.equal(statusReport.typeSummaries.regular.total_paid + statusReport.typeSummaries.opening.total_paid, statusReport.grandTotal.total_paid);
+assert.equal(statusReport.typeSummaries.regular.outstanding + statusReport.typeSummaries.opening.outstanding, statusReport.grandTotal.outstanding);
+assert.equal(statusReport.allLoans.find((loan) => loan.id === "cleared-later")?.cleared_date, "2026-02-10");
+assert.equal(statusReport.allLoans.find((loan) => loan.id === "opening-opening-cleared")?.cleared_date, "2024-05-01");
+assert.equal(statusReport.allLoans.find((loan) => loan.id === "outstanding")?.outstanding_fines, 75);
+assert.equal(statusReport.allLoans.find((loan) => loan.id === "outstanding")?.balance, 600);
+assert.equal(statusReport.overpayments.length, 1);
+assert.equal(statusReport.overpayments[0].amount_paid, 120);
+const clearedDuring2026 = buildLoanStatusReport(
+  statusLoans,
+  statusOpenings,
+  statusRepayments,
+  statusFines,
+  statusProfiles,
+  { ...allStatusFilters, clearedYear: 2026 },
+);
+assert.deepEqual(clearedDuring2026.filteredLoans.map((loan) => loan.id), ["cleared-later"]);
+const emptyYear = buildLoanStatusReport(
+  statusLoans,
+  statusOpenings,
+  statusRepayments,
+  statusFines,
+  statusProfiles,
+  { ...allStatusFilters, year: 2099 },
+);
+assert.equal(emptyYear.filteredLoans.length, 0);
+assert.equal(emptyYear.grandTotal.loans, 0);
 
 for (const year of [2025, 2026, 2027, 2028]) {
   const report = savingsReport(savingsEntries, [], year);

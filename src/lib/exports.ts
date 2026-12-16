@@ -4,6 +4,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
 export type Column = { header: string; key: string; align?: "left" | "right" | "center"; width?: number };
+export type ReportExportHeader = { reportTitle: string; generatedDate: string; filters: string };
 
 function dl(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -12,7 +13,7 @@ function dl(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function exportCSV(filename: string, columns: Column[], rows: any[]) {
+export function exportCSV(filename: string, columns: Column[], rows: any[], reportHeader?: ReportExportHeader) {
   const head = columns.map(c => `"${c.header.replace(/"/g, '""')}"`).join(",");
   const body = rows.map(r =>
     columns.map(c => {
@@ -21,13 +22,26 @@ export function exportCSV(filename: string, columns: Column[], rows: any[]) {
       return `"${s.replace(/"/g, '""')}"`;
     }).join(",")
   ).join("\n");
-  dl(new Blob([head + "\n" + body], { type: "text/csv;charset=utf-8" }), filename);
+  const preamble = reportHeader
+    ? [reportHeader.reportTitle, `Date generated: ${reportHeader.generatedDate}`, `Filters: ${reportHeader.filters}`, ""]
+        .map(value => `"${value.replace(/"/g, '""')}"`)
+        .join("\n") + "\n"
+    : "";
+  dl(new Blob([preamble + head + "\n" + body], { type: "text/csv;charset=utf-8" }), filename);
 }
 
-export function exportXLSX(filename: string, sheets: { name: string; columns: Column[]; rows: any[] }[]) {
+export function exportXLSX(filename: string, sheets: { name: string; columns: Column[]; rows: any[] }[], reportHeader?: ReportExportHeader) {
   const wb = XLSX.utils.book_new();
   for (const s of sheets) {
-    const aoa = [s.columns.map(c => c.header), ...s.rows.map(r => s.columns.map(c => r[c.key] ?? ""))];
+    const headerRows = reportHeader
+      ? [
+          [reportHeader.reportTitle],
+          [`Date generated: ${reportHeader.generatedDate}`],
+          [`Filters: ${reportHeader.filters}`],
+          [],
+        ]
+      : [];
+    const aoa = [...headerRows, s.columns.map(c => c.header), ...s.rows.map(r => s.columns.map(c => r[c.key] ?? ""))];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws["!cols"] = s.columns.map(c => ({ wch: c.width ?? Math.max(12, c.header.length + 2) }));
     XLSX.utils.book_append_sheet(wb, ws, s.name.slice(0, 31));
@@ -35,7 +49,7 @@ export function exportXLSX(filename: string, sheets: { name: string; columns: Co
   XLSX.writeFile(wb, filename);
 }
 
-export function exportPDF(filename: string, title: string, sections: { heading?: string; columns: Column[]; rows: any[] }[], meta?: { subtitle?: string }) {
+export function exportPDF(filename: string, title: string, sections: { heading?: string; columns: Column[]; rows: any[] }[], meta?: { subtitle?: string; header?: ReportExportHeader }) {
   const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
   const today = new Date().toLocaleDateString();
   doc.setFont("helvetica", "bold"); doc.setFontSize(16);
@@ -43,10 +57,17 @@ export function exportPDF(filename: string, title: string, sections: { heading?:
   doc.setFont("helvetica", "normal"); doc.setFontSize(11);
   doc.text(title, 40, 58);
   doc.setFontSize(9); doc.setTextColor(120);
-  doc.text(`${meta?.subtitle ?? ""}${meta?.subtitle ? " · " : ""}Generated ${today}`, 40, 72);
+  const headerLines = meta?.header
+    ? doc.splitTextToSize(
+        `Date generated: ${meta.header.generatedDate} · Filters: ${meta.header.filters}`,
+        doc.internal.pageSize.getWidth() - 80,
+      )
+    : null;
+  if (headerLines) doc.text(headerLines, 40, 72);
+  else doc.text(`${meta?.subtitle ?? ""}${meta?.subtitle ? " · " : ""}Generated ${today}`, 40, 72);
   doc.setTextColor(0);
 
-  let y = 90;
+  let y = headerLines ? 72 + headerLines.length * 11 + 8 : 90;
   for (const s of sections) {
     if (s.heading) {
       if (y > 500) { doc.addPage(); y = 40; }
