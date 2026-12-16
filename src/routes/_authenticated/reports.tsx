@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { PageSkeleton } from "@/components/loading-skeletons";
 import { availableYears, currentYear, fetchAllRows, inYear } from "@/lib/year-utils";
 import { savingsReport, benevolentReport, loanRegisterReport, fineReport } from "@/lib/report-utils";
+import { LoanStatusReport } from "@/components/LoanStatusReport";
 
 export const Route = createFileRoute("/_authenticated/reports")({
   component: ReportsPage,
@@ -628,6 +629,8 @@ function ReportsPage() {
       </Card>
 
       {isLoading && <Card className="p-8 text-center text-muted-foreground">Loading report data…</Card>}
+
+      <LoanStatusReport enabled={allowed} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {reports.map(({ key, label, description, icon: Icon }) => (
