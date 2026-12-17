@@ -5,6 +5,7 @@ import {
 } from "../src/lib/loan-status-report.ts";
 import {
   buildLoanStatusExportSections,
+  loanStatusCategoryOrder,
   loanStatusDetailColumns,
   loanStatusExportOptions,
   loanStatusSummaryColumns,
@@ -122,6 +123,55 @@ const header: ReportExportHeader = {
   generatedDate: "2026-12-17",
   filters: "Status: All, Type: All, Year: All years",
 };
+
+for (const status of ["all", ...loanStatusCategoryOrder] as const) {
+  const report = makeReport({ ...filters, status });
+  const sections = buildLoanStatusExportSections(report, allReport, status);
+  const workbookForStatus = buildXLSXWorkbook(
+    sections.workbookSheets,
+    header,
+    loanStatusExportOptions,
+  );
+  const names = workbookForStatus.SheetNames;
+  assert.deepEqual(names, sections.workbookSheets.map((sheet) => sheet.name));
+  assert.equal(new Set(names.map((name) => name.toLowerCase())).size, names.length);
+  for (const name of names) {
+    assert.ok(name.length <= 31, `worksheet name length: ${name}`);
+    assert.doesNotMatch(name, /[\\/:?*\[\]]/, `worksheet name characters: ${name}`);
+  }
+  const pendingWorksheet = sections.workbookSheets.find((sheet) => sheet.heading === "Pending/Approved");
+  if (pendingWorksheet) {
+    assert.equal(pendingWorksheet.name, "Pending-Approved");
+    const worksheet = workbookForStatus.Sheets[pendingWorksheet.name];
+    assert.equal(worksheet.A5.v, "Pending/Approved");
+  }
+}
+
+const noPendingReport = buildLoanStatusReport(
+  loans.filter((loan) => loan.status !== "approved"),
+  openings,
+  repayments,
+  fines,
+  profiles,
+  filters,
+);
+assert.equal(noPendingReport.categoryRows["pending-approved"].length, 0);
+const noPendingSections = buildLoanStatusExportSections(noPendingReport, noPendingReport, "all");
+const noPendingWorkbook = buildXLSXWorkbook(
+  noPendingSections.workbookSheets,
+  header,
+  loanStatusExportOptions,
+);
+const emptyPendingSheet = noPendingSections.workbookSheets.find(
+  (sheet) => sheet.heading === "Pending/Approved",
+);
+assert.ok(emptyPendingSheet);
+assert.equal(emptyPendingSheet.name, "Pending-Approved");
+assert.equal(
+  noPendingWorkbook.Sheets[emptyPendingSheet.name].A8.v,
+  "No loans match these filters.",
+);
+
 const csv = buildCSVContent(
   loanStatusSummaryColumns,
   [],

@@ -255,33 +255,7 @@ function downloadLoanStatusReport(
         sections: csvSections,
       });
     } else if (kind === "xlsx") {
-      exportXLSX(
-        filename,
-        [
-          {
-            name: "Summary",
-            heading: sections.summary.heading,
-            columns: sections.summary.columns,
-            rows: sections.summary.rows,
-          },
-          ...sections.details.map((section) => ({
-            name: section.heading,
-            heading: section.heading,
-            columns: section.columns,
-            rows: section.rows,
-          })),
-          ...(sections.overpaymentSection
-            ? [{
-                name: "Overpayments",
-                heading: sections.overpaymentSection.heading,
-                columns: sections.overpaymentSection.columns,
-                rows: sections.overpaymentSection.rows,
-              }]
-            : []),
-        ],
-        header,
-        loanStatusExportOptions,
-      );
+      exportXLSX(filename, sections.workbookSheets, header, loanStatusExportOptions);
     } else {
       exportPDF(filename, title, allSections, { header }, loanStatusExportOptions);
     }

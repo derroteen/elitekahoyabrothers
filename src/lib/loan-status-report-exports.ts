@@ -74,6 +74,19 @@ export const loanStatusExportOptions: ReportExportOptions = {
   dateKeys: ["loan_date", "last_payment_date", "cleared_date"],
 };
 
+function uniqueWorksheetName(name: string, usedNames: Set<string>) {
+  const sanitized = name.replace(/[\\/:?*\[\]]/g, "-").slice(0, 31) || "Sheet";
+  let candidate = sanitized;
+  let suffixNumber = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    const suffix = ` (${suffixNumber})`;
+    candidate = `${sanitized.slice(0, 31 - suffix.length)}${suffix}`;
+    suffixNumber += 1;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
 function summaryRows(report: Report) {
   const rows: any[] = [];
   for (const category of loanStatusCategoryOrder) {
@@ -183,10 +196,35 @@ export function buildLoanStatusExportSections(
         }
       : null;
 
+  const usedSheetNames = new Set<string>();
+  const workbookSheets = [
+    {
+      name: uniqueWorksheetName("Summary", usedSheetNames),
+      heading: summary.heading,
+      columns: summary.columns,
+      rows: summary.rows,
+    },
+    ...details.map((section) => ({
+      name: uniqueWorksheetName(section.heading, usedSheetNames),
+      heading: section.heading,
+      columns: section.columns,
+      rows: section.rows,
+    })),
+    ...(overpaymentSection
+      ? [{
+          name: uniqueWorksheetName("Overpayments", usedSheetNames),
+          heading: overpaymentSection.heading,
+          columns: overpaymentSection.columns,
+          rows: overpaymentSection.rows,
+        }]
+      : []),
+  ];
+
   return {
     categories,
     summary,
     details,
     overpaymentSection,
+    workbookSheets,
   };
 }
