@@ -206,3 +206,12 @@ export function buildLoanStatusReport(
     overpayments: filteredLoans.filter((loan) => loan.overpaid),
   };
 }
+
+export function reconcileLoanStatusOutstanding(reportTotal: number, loansPageTotal: number) {
+  return {
+    reportTotal,
+    loansPageTotal,
+    difference: reportTotal - loansPageTotal,
+    matches: reportTotal === loansPageTotal,
+  };
+}

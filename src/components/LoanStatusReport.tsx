@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { FileSpreadsheet, FileText, Download } from "lucide-react";
+import { ArrowLeft, Download, FileSpreadsheet, FileText } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -18,16 +19,25 @@ import {
   exportCSV,
   exportPDF,
   exportXLSX,
-  type Column,
   type ReportExportHeader,
 } from "@/lib/exports";
 import { fmtKES } from "@/lib/format";
 import {
   buildLoanStatusReport,
+  reconcileLoanStatusOutstanding,
   type LoanStatusCategory,
   type LoanStatusReportFilters,
   type LoanStatusReportLoan,
 } from "@/lib/loan-status-report";
+import {
+  buildLoanStatusExportSections,
+  loanStatusCategoryLabels as categoryLabels,
+  loanStatusCategoryOrder as categoryOrder,
+  loanStatusLabels as statusLabels,
+  loanStatusSummaryColumns,
+  loanStatusTypeLabels as typeLabels,
+  loanStatusExportOptions,
+} from "@/lib/loan-status-report-exports";
 import { availableYears, currentYear, fetchAllRows } from "@/lib/year-utils";
 
 type Props = { enabled: boolean };
@@ -38,172 +48,44 @@ type ReportData = {
   fines: any[];
   profiles: any[];
 };
+type Report = ReturnType<typeof buildLoanStatusReport>;
 
-const categoryLabels: Record<LoanStatusCategory, string> = {
-  outstanding: "Outstanding",
-  cleared: "Cleared",
-  "pending-approved": "Pending/Approved",
-};
-const categoryOrder: LoanStatusCategory[] = ["outstanding", "cleared", "pending-approved"];
-const statusLabels: Record<LoanStatusReportFilters["status"], string> = {
-  all: "All",
-  outstanding: "Outstanding",
-  cleared: "Cleared",
-  "pending-approved": "Pending/Approved",
-};
-const typeLabels: Record<LoanStatusReportFilters["type"], string> = {
-  all: "All",
-  regular: "Regular",
-  opening: "Opening",
-};
+const reportQueryKey = ["loan-status-report-data"];
 
-const summaryColumns: Column[] = [
-  { header: "Status", key: "status", width: 20 },
-  { header: "Type", key: "type", width: 12 },
-  { header: "Loans", key: "loans", align: "right", width: 10 },
-  { header: "Total Repayable", key: "total_repayable", align: "right", width: 18 },
-  { header: "Total Paid", key: "total_paid", align: "right", width: 16 },
-  { header: "Outstanding", key: "outstanding", align: "right", width: 16 },
-];
-
-const detailColumns: Column[] = [
-  { header: "Status", key: "category", width: 18 },
-  { header: "Member", key: "member", width: 24 },
-  { header: "Membership Number", key: "membership_no", width: 18 },
-  { header: "Type", key: "type", width: 12 },
-  { header: "Loans", key: "loan_count", align: "right", width: 10 },
-  { header: "Loan Date", key: "loan_date", width: 12 },
-  { header: "Total Repayable", key: "total_repayable", align: "right", width: 16 },
-  { header: "Paid", key: "paid", align: "right", width: 14 },
-  { header: "Outstanding", key: "outstanding", align: "right", width: 14 },
-  { header: "Last Payment Date", key: "last_payment_date", width: 16 },
-  { header: "Cleared On", key: "cleared_date", width: 14 },
-  { header: "Fines Charged", key: "fines_charged", align: "right", width: 15 },
-  { header: "Fines Paid", key: "fines_paid", align: "right", width: 14 },
-  { header: "Fines Outstanding", key: "fines_outstanding", align: "right", width: 17 },
-  { header: "Flag", key: "flag", width: 12 },
-];
-
-function detailRow(loan: LoanStatusReportLoan, category: string) {
-  return {
-    category,
-    member: loan.profile?.full_name ?? loan.member_id,
-    membership_no: loan.profile?.membership_no ?? "",
-    type: loan.__opening ? "Opening" : "Regular",
-    loan_count: 1,
-    loan_date: loan.loan_date ?? "",
-    total_repayable: loan.total_repayable,
-    paid: loan.amount_paid,
-    outstanding: loan.balance,
-    last_payment_date: loan.last_payment_date ?? "",
-    cleared_date: loan.cleared_date ?? "",
-    fines_charged: loan.total_fines_charged,
-    fines_paid: loan.total_fines_paid,
-    fines_outstanding: loan.outstanding_fines,
-    flag: loan.overpaid ? `OVERPAID by ${fmtKES(loan.amount_paid - loan.total_repayable)}` : "",
-  };
-}
-
-function summaryRows(report: ReturnType<typeof buildLoanStatusReport>) {
-  const rows: any[] = [];
-  for (const category of categoryOrder) {
-    const total = report.summaries[category];
-    rows.push({ status: categoryLabels[category], type: "All", ...total });
-    for (const type of ["regular", "opening"] as const) {
-      rows.push({
-        status: "",
-        type: typeLabels[type],
-        ...report.typeStatusSummaries[category][type],
-      });
-    }
-  }
-  rows.push({ status: "Grand Total", type: "All", ...report.grandTotal });
-  return rows;
-}
-
-function categoryDetailRows(
-  report: ReturnType<typeof buildLoanStatusReport>,
-  category: LoanStatusCategory,
-) {
-  const loans = report.categoryRows[category];
-  const subtotal = report.summaries[category];
-  const fines = loans.reduce(
-    (total, loan) => ({
-      charged: total.charged + loan.total_fines_charged,
-      paid: total.paid + loan.total_fines_paid,
-      outstanding: total.outstanding + loan.outstanding_fines,
-    }),
-    { charged: 0, paid: 0, outstanding: 0 },
-  );
-  return [
-    ...loans.map((loan) => detailRow(loan, categoryLabels[category])),
-    {
-      category: `${categoryLabels[category]} Subtotal`,
-      member: "",
-      membership_no: "",
-      type: "",
-      loan_count: subtotal.loans,
-      loan_date: "",
-      total_repayable: subtotal.total_repayable,
-      paid: subtotal.total_paid,
-      outstanding: subtotal.outstanding,
-      last_payment_date: "",
-      cleared_date: "",
-      fines_charged: fines.charged,
-      fines_paid: fines.paid,
-      fines_outstanding: fines.outstanding,
-      flag: "",
+function useLoanStatusData(enabled: boolean) {
+  return useQuery<ReportData>({
+    queryKey: reportQueryKey,
+    enabled,
+    queryFn: async () => {
+      const paged = (table: string, select = "*") =>
+        fetchAllRows(async (from, to) => {
+          const result = await (supabase as any).from(table).select(select).range(from, to);
+          return { data: result.data, error: result.error };
+        });
+      const [loans, openings, repayments, fines, profiles] = await Promise.all([
+        paged("loans"),
+        paged("loan_opening_balances"),
+        paged("loan_repayments"),
+        paged("loan_fines"),
+        paged("profiles", "id, full_name, membership_no"),
+      ]);
+      return { loans, openings, repayments, fines, profiles };
     },
-  ];
-}
-
-function csvDetailRows(report: ReturnType<typeof buildLoanStatusReport>) {
-  const rows: any[] = [];
-  for (const category of categoryOrder) {
-    rows.push(...categoryDetailRows(report, category));
-    for (const type of ["regular", "opening"] as const) {
-      const totals = report.typeStatusSummaries[category][type];
-      rows.push({
-        category: "",
-        member: "",
-        membership_no: "",
-        type: typeLabels[type],
-        loan_count: totals.loans,
-        loan_date: "",
-        total_repayable: totals.total_repayable,
-        paid: totals.total_paid,
-        outstanding: totals.outstanding,
-        last_payment_date: "",
-        cleared_date: "",
-        fines_charged: "",
-        fines_paid: "",
-        fines_outstanding: "",
-        flag: "",
-      });
-    }
-  }
-  rows.push(...report.overpayments.map((loan) => detailRow(loan, "Overpayment")));
-  rows.push({
-    category: "Grand Total",
-    member: "",
-    membership_no: "",
-    type: "",
-    loan_count: report.grandTotal.loans,
-    loan_date: "",
-    total_repayable: report.grandTotal.total_repayable,
-    paid: report.grandTotal.total_paid,
-    outstanding: report.grandTotal.outstanding,
-    last_payment_date: "",
-    cleared_date: "",
-    fines_charged: "",
-    fines_paid: "",
-    fines_outstanding: "",
-    flag: "",
   });
-  return rows;
 }
 
-function filtersLabel(filters: LoanStatusReportFilters) {
+function buildReport(data: ReportData, filters: LoanStatusReportFilters) {
+  return buildLoanStatusReport(
+    data.loans,
+    data.openings,
+    data.repayments,
+    data.fines,
+    data.profiles,
+    filters,
+  );
+}
+
+function reportFiltersLabel(filters: LoanStatusReportFilters) {
   const year =
     filters.clearedYear !== undefined
       ? `Cleared during ${filters.clearedYear}`
@@ -223,45 +105,183 @@ function tableMoney(value: number) {
   return fmtKES(value);
 }
 
-export function LoanStatusReport({ enabled }: Props) {
+export function LoanStatusReportCard({ enabled }: Props) {
+  const { data, isLoading, isFetching, error, refetch } = useLoanStatusData(enabled);
+  const filters: LoanStatusReportFilters = {
+    search: "",
+    type: "all",
+    status: "all",
+    year: "all",
+  };
+  const report = useMemo(() => (data ? buildReport(data, filters) : null), [data]);
+  const busy = isLoading || isFetching;
+
+  return (
+    <Card className="mb-4 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="font-serif font-bold">Loan Status Report</h2>
+          {error ? (
+            <p role="alert" className="mt-1 text-sm text-red-700">
+              Could not load Loan Status Report: {error.message}
+            </p>
+          ) : busy || !report ? (
+            <p className="mt-1 text-sm text-muted-foreground">Loading loan status data…</p>
+          ) : (
+            <p className="mt-1 text-sm text-muted-foreground">
+              {report.grandTotal.loans} loans ·{" "}
+              {report.filteredLoans.filter((loan) => loan.balance > 0).length} outstanding ·{" "}
+              {fmtKES(report.outstandingTotal)} outstanding
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild size="sm" variant="outline">
+            <Link to="/reports/loan-status">Open</Link>
+          </Button>
+          {report ? (
+            <LoanStatusCardExports
+              report={report}
+              filters={filters}
+              disabled={busy || !!error}
+              refetch={async () => {
+                const result = await refetch();
+                if (result.error) throw result.error;
+                if (!result.data) throw new Error("Loan Status Report data could not be loaded");
+                return buildReport(result.data, filters);
+              }}
+            />
+          ) : (
+            <ExportButtons disabled onExport={() => undefined} compact />
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function LoanStatusCardExports({
+  report,
+  filters,
+  disabled,
+  refetch,
+}: {
+  report: Report;
+  filters: LoanStatusReportFilters;
+  disabled: boolean;
+  refetch: () => Promise<Report>;
+}) {
+  const exportReport = async (kind: "csv" | "xlsx" | "pdf") => {
+    try {
+      downloadLoanStatusReport(kind, await refetch(), filters);
+    } catch (exportError) {
+      toast.error(
+        exportError instanceof Error ? exportError.message : "Could not export Loan Status Report",
+      );
+    }
+  };
+  return <ExportButtons disabled={disabled} onExport={exportReport} compact />;
+}
+
+function ExportButtons({
+  disabled,
+  onExport,
+  compact = false,
+}: {
+  disabled: boolean;
+  onExport: (kind: "csv" | "xlsx" | "pdf") => void;
+  compact?: boolean;
+}) {
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => onExport("csv")}
+        disabled={disabled}
+        aria-label={compact ? "Export Loan Status Report as CSV" : undefined}
+      >
+        <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => onExport("xlsx")}
+        disabled={disabled}
+        aria-label={compact ? "Export Loan Status Report as Excel" : undefined}
+      >
+        <FileSpreadsheet className="mr-1.5 h-3.5 w-3.5" /> Excel
+      </Button>
+      <Button
+        size="sm"
+        className="bg-navy text-white hover:bg-navy-2"
+        onClick={() => onExport("pdf")}
+        disabled={disabled}
+        aria-label={compact ? "Export Loan Status Report as PDF" : undefined}
+      >
+        <FileText className="mr-1.5 h-3.5 w-3.5" /> PDF
+      </Button>
+    </>
+  );
+}
+
+function downloadLoanStatusReport(
+  kind: "csv" | "xlsx" | "pdf",
+  report: Report,
+  filters: LoanStatusReportFilters,
+  summaryReport: Report = report,
+) {
+  try {
+    const generatedDate = new Date().toISOString().slice(0, 10);
+    const title = "Loan Status Report";
+    const header: ReportExportHeader = {
+      reportTitle: title,
+      generatedDate,
+      filters: reportFiltersLabel(filters),
+    };
+    const filename = `loan-status-report-${generatedDate}.${kind}`;
+    const sections = buildLoanStatusExportSections(report, summaryReport, filters.status);
+    const allSections = [
+      sections.summary,
+      ...sections.details,
+      ...(sections.overpaymentSection ? [sections.overpaymentSection] : []),
+    ];
+    const csvSections = [
+      ...allSections.map(({ heading, columns, rows }) => ({ heading, columns, rows })),
+    ];
+    if (kind === "csv") {
+      exportCSV(filename, loanStatusSummaryColumns, [], header, {
+        ...loanStatusExportOptions,
+        sections: csvSections,
+      });
+    } else if (kind === "xlsx") {
+      exportXLSX(filename, sections.workbookSheets, header, loanStatusExportOptions);
+    } else {
+      exportPDF(filename, title, allSections, { header }, loanStatusExportOptions);
+    }
+    toast.success("Loan Status Report export ready");
+  } catch (exportError) {
+    toast.error(
+      exportError instanceof Error ? exportError.message : "Could not export Loan Status Report",
+    );
+  }
+}
+
+export function LoanStatusReportPage({ enabled }: Props) {
   const [filters, setFilters] = useState<LoanStatusReportFilters>({
     search: "",
     type: "all",
     status: "all",
     year: "all",
   });
-  const { data, isLoading, isFetching, error, refetch } = useQuery<ReportData>({
-    queryKey: ["loan-status-report-data"],
-    enabled,
-    queryFn: async () => {
-      const paged = (table: string, select = "*") =>
-        fetchAllRows(async (from, to) => {
-          const result = await (supabase as any).from(table).select(select).range(from, to);
-          return { data: result.data, error: result.error };
-        });
-      const [loans, openings, repayments, fines, profiles] = await Promise.all([
-        paged("loans"),
-        paged("loan_opening_balances"),
-        paged("loan_repayments"),
-        paged("loan_fines"),
-        paged("profiles", "id, full_name, membership_no"),
-      ]);
-      return { loans, openings, repayments, fines, profiles };
-    },
-  });
+  const { data, isLoading, isFetching, error, refetch } = useLoanStatusData(enabled);
   const report = useMemo(
-    () =>
-      data
-        ? buildLoanStatusReport(
-            data.loans,
-            data.openings,
-            data.repayments,
-            data.fines,
-            data.profiles,
-            filters,
-          )
-        : null,
+    () => (data ? buildReport(data, filters) : null),
     [data, filters],
+  );
+  const summaryReport = useMemo(
+    () => (data ? buildReport(data, { ...filters, status: "all" }) : null),
+    [data, filters.search, filters.type, filters.year, filters.clearedYear],
   );
   const years = useMemo(
     () =>
@@ -277,75 +297,9 @@ export function LoanStatusReport({ enabled }: Props) {
         : [currentYear()],
     [data],
   );
-
   const selectedYear =
     filters.clearedYear !== undefined ? `cleared:${filters.clearedYear}` : String(filters.year);
-
-  const exportReport = async (kind: "csv" | "xlsx" | "pdf") => {
-    try {
-      const result = await refetch();
-      if (result.error) throw result.error;
-      if (!result.data) throw new Error("Loan Status Report data could not be loaded");
-      const current = buildLoanStatusReport(
-        result.data.loans,
-        result.data.openings,
-        result.data.repayments,
-        result.data.fines,
-        result.data.profiles,
-        filters,
-      );
-      const generatedDate = new Date().toISOString().slice(0, 10);
-      const title = "Loan Status Report";
-      const header: ReportExportHeader = {
-        reportTitle: title,
-        generatedDate,
-        filters: filtersLabel(filters),
-      };
-      const file = `loan-status-report-${generatedDate}.${kind}`;
-      const details = csvDetailRows(current);
-      if (kind === "csv") {
-        exportCSV(file, detailColumns, details, header);
-      } else if (kind === "xlsx") {
-        exportXLSX(
-          file,
-          [
-            { name: "Summary", columns: summaryColumns, rows: summaryRows(current) },
-            { name: "Details", columns: detailColumns, rows: details },
-          ],
-          header,
-        );
-      } else {
-        const sections = [
-          {
-            heading: "Summary by Status and Type",
-            columns: summaryColumns,
-            rows: summaryRows(current),
-          },
-          ...categoryOrder.map((category) => ({
-            heading: categoryLabels[category],
-            columns: detailColumns,
-            rows: categoryDetailRows(current, category),
-          })),
-          {
-            heading: "Overpayments",
-            columns: detailColumns,
-            rows: current.overpayments.map((loan) => detailRow(loan, "Overpayment")),
-          },
-          {
-            heading: "Grand Totals",
-            columns: summaryColumns,
-            rows: [{ status: "Grand Total", type: "All", ...current.grandTotal }],
-          },
-        ];
-        exportPDF(file, title, sections, { header });
-      }
-      toast.success("Loan Status Report export ready");
-    } catch (exportError) {
-      toast.error(
-        exportError instanceof Error ? exportError.message : "Could not export Loan Status Report",
-      );
-    }
-  };
+  const busy = isLoading || isFetching;
 
   const setYear = (value: string) => {
     if (value.startsWith("cleared:")) {
@@ -359,381 +313,430 @@ export function LoanStatusReport({ enabled }: Props) {
     }
   };
 
-  const pageOutstanding =
-    report?.filteredLoans.reduce((sum, loan) => sum + Math.max(0, Number(loan.balance ?? 0)), 0) ??
-    0;
-  const outstandingDifference = (report?.outstandingTotal ?? 0) - pageOutstanding;
+  const exportReport = async (kind: "csv" | "xlsx" | "pdf") => {
+    try {
+      const result = await refetch();
+      if (result.error) throw result.error;
+      if (!result.data) throw new Error("Loan Status Report data could not be loaded");
+      downloadLoanStatusReport(
+        kind,
+        buildReport(result.data, filters),
+        filters,
+        buildReport(result.data, { ...filters, status: "all" }),
+      );
+    } catch (exportError) {
+      toast.error(
+        exportError instanceof Error ? exportError.message : "Could not export Loan Status Report",
+      );
+    }
+  };
+
+  const detailLoans = report
+    ? filters.status === "all"
+      ? categoryOrder.flatMap((category) => summaryReport!.categoryRows[category])
+      : summaryReport!.categoryRows[filters.status]
+    : [];
+  const pageOutstanding = report
+    ? report.filteredLoans.reduce(
+        (sum, loan) => sum + Math.max(0, Number(loan.balance ?? 0)),
+        0,
+      )
+    : null;
+  const reconciliation =
+    report && pageOutstanding !== null
+      ? reconcileLoanStatusOutstanding(report.outstandingTotal, pageOutstanding)
+      : null;
 
   return (
-    <Card className="p-5 mb-4">
-      <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
-        <div>
-          <h2 className="font-serif text-lg font-bold">Loan Status Report</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Live loan balances, clearances, repayments and fines.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => exportReport("csv")}
-            disabled={isLoading || isFetching || !report}
-          >
-            <Download className="mr-1.5 h-3.5 w-3.5" /> CSV
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => exportReport("xlsx")}
-            disabled={isLoading || isFetching || !report}
-          >
-            <FileSpreadsheet className="mr-1.5 h-3.5 w-3.5" /> Excel
-          </Button>
-          <Button
-            size="sm"
-            className="bg-navy text-white hover:bg-navy-2"
-            onClick={() => exportReport("pdf")}
-            disabled={isLoading || isFetching || !report}
-          >
-            <FileText className="mr-1.5 h-3.5 w-3.5" /> PDF
-          </Button>
-        </div>
-      </div>
-
-      <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-2">
-        <div>
-          <Label htmlFor="loan-status-search" className="text-xs uppercase tracking-wider">
-            Search
-          </Label>
-          <Input
-            id="loan-status-search"
-            className="mt-1"
-            placeholder="Name or membership number"
-            value={filters.search}
-            onChange={(event) =>
-              setFilters((current) => ({ ...current, search: event.target.value }))
-            }
+    <div>
+      <Link
+        to="/reports"
+        className="mb-4 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeft className="h-4 w-4" /> Back to Reports
+      </Link>
+      <Card className="p-5">
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="font-serif text-xl font-bold">Loan Status Report</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Live loan balances, clearances, repayments and fines.
+            </p>
+          </div>
+          <ExportButtons
+            disabled={busy || !report || !!error}
+            onExport={exportReport}
           />
         </div>
-        <div>
-          <Label className="text-xs uppercase tracking-wider">Status</Label>
-          <div
-            className="mt-1 flex flex-wrap gap-2"
-            role="group"
-            aria-label="Filter Loan Status Report by status"
-          >
-            {(
-              [
-                ["all", "All"],
-                ["outstanding", "Outstanding"],
-                ["cleared", "Cleared"],
-                ["pending-approved", "Pending/Approved"],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={filters.status === value}
-                onClick={() => setFilters((current) => ({ ...current, status: value }))}
-                className={`min-h-9 rounded-full border px-3 text-xs font-medium transition-colors ${filters.status === value ? "border-navy bg-navy text-white" : "border-border bg-background text-foreground hover:bg-muted"}`}
-              >
-                {label} ({report?.counts.status[value] ?? 0})
-              </button>
-            ))}
-          </div>
+
+        <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Metric label="Total loans" value={summaryReport?.grandTotal.loans} />
+          <Metric
+            label="Outstanding total"
+            value={summaryReport ? tableMoney(summaryReport.outstandingTotal) : undefined}
+          />
+          <Metric
+            label="Cleared loans"
+            value={summaryReport?.summaries.cleared.loans}
+          />
+          <Metric
+            label="Overpayments"
+            value={summaryReport?.overpayments.length}
+          />
         </div>
-        <div>
-          <Label className="text-xs uppercase tracking-wider">Type</Label>
-          <div
-            className="mt-1 flex flex-wrap gap-2"
-            role="group"
-            aria-label="Filter Loan Status Report by type"
-          >
-            {(
-              [
-                ["all", "All"],
-                ["regular", "Regular"],
-                ["opening", "Opening"],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={filters.type === value}
-                onClick={() => setFilters((current) => ({ ...current, type: value }))}
-                className={`min-h-9 rounded-full border px-3 text-xs font-medium transition-colors ${filters.type === value ? "border-navy bg-navy text-white" : "border-border bg-background text-foreground hover:bg-muted"}`}
-              >
-                {label} ({report?.counts.type[value] ?? 0})
-              </button>
-            ))}
+
+        <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div>
+            <Label htmlFor="loan-status-search" className="text-xs uppercase tracking-wider">
+              Search
+            </Label>
+            <Input
+              id="loan-status-search"
+              className="mt-1"
+              placeholder="Name or membership number"
+              value={filters.search}
+              onChange={(event) =>
+                setFilters((current) => ({ ...current, search: event.target.value }))
+              }
+            />
           </div>
-        </div>
-        <div>
-          <Label htmlFor="loan-status-year" className="text-xs uppercase tracking-wider">
-            Year
-          </Label>
-          <Select value={selectedYear} onValueChange={setYear}>
-            <SelectTrigger id="loan-status-year" className="mt-1">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All years</SelectItem>
-              {years.map((year) => (
-                <Fragment key={year}>
-                  <SelectItem value={String(year)}>{year}</SelectItem>
-                  <SelectItem value={`cleared:${year}`}>Cleared during {year}</SelectItem>
-                </Fragment>
+          <div>
+            <Label className="text-xs uppercase tracking-wider">Type</Label>
+            <div className="mt-1 flex flex-wrap gap-2" role="group" aria-label="Filter by loan type">
+              {(["all", "regular", "opening"] as const).map((value) => (
+                <FilterPill
+                  key={value}
+                  label={typeLabels[value]}
+                  count={summaryReport?.counts.type[value]}
+                  selected={filters.type === value}
+                  onClick={() => setFilters((current) => ({ ...current, type: value }))}
+                />
               ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      {isLoading && (
-        <p className="py-5 text-center text-sm text-muted-foreground">Loading loan status data…</p>
-      )}
-      {error && (
-        <p role="alert" className="py-3 text-sm text-red-700">
-          Could not load Loan Status Report: {error.message}
-        </p>
-      )}
-
-      {report && (
-        <>
-          <div className="mb-5">
-            <h3 className="mb-2 font-semibold">Summary by status and type</h3>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[650px] text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs uppercase tracking-wider text-muted-foreground">
-                    <th className="px-3 py-2">Status</th>
-                    <th className="px-3 py-2">Type</th>
-                    <th className="px-3 py-2 text-right">Loans</th>
-                    <th className="px-3 py-2 text-right">Total Repayable</th>
-                    <th className="px-3 py-2 text-right">Total Paid</th>
-                    <th className="px-3 py-2 text-right">Outstanding</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {categoryOrder.map((category) => (
-                    <FragmentRows key={category} category={category} report={report} />
-                  ))}
-                  <SummaryTableRow
-                    label="Grand Total"
-                    type="All"
-                    values={report.grandTotal}
-                    emphasized
-                  />
-                </tbody>
-              </table>
             </div>
           </div>
-
-          {categoryOrder.map((category) => {
-            const loans = report.categoryRows[category];
-            const cleared = category === "cleared";
-            return (
-              <section key={category} className="mb-5">
-                <h3 className="mb-2 font-semibold">
-                  {categoryLabels[category]} ({loans.length})
-                </h3>
-                <div className="overflow-x-auto">
-                  <table
-                    className={`w-full text-sm ${cleared ? "min-w-[1180px]" : "min-w-[1080px]"}`}
-                  >
-                    <thead>
-                      <tr className="border-b text-left text-xs uppercase tracking-wider text-muted-foreground">
-                        <th className="px-3 py-2">Member</th>
-                        <th className="px-3 py-2">Membership Number</th>
-                        <th className="px-3 py-2">Type</th>
-                        <th className="px-3 py-2">Loan Date</th>
-                        <th className="px-3 py-2 text-right">Total Repayable</th>
-                        <th className="px-3 py-2 text-right">Paid</th>
-                        <th className="px-3 py-2 text-right">Outstanding</th>
-                        <th className="px-3 py-2">Last Payment Date</th>
-                        {cleared && <th className="px-3 py-2">Cleared On</th>}
-                        <th className="px-3 py-2 text-right">Fines Charged</th>
-                        <th className="px-3 py-2 text-right">Fines Paid</th>
-                        <th className="px-3 py-2 text-right">Fines Outstanding</th>
-                        <th className="px-3 py-2">Flag</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {loans.map((loan) => (
-                        <tr key={loan.id} className="border-b last:border-0">
-                          <td className="px-3 py-2 font-medium">
-                            {loan.profile?.full_name ?? loan.member_id}
-                          </td>
-                          <td className="px-3 py-2 font-mono">
-                            {loan.profile?.membership_no ?? ""}
-                          </td>
-                          <td className="px-3 py-2">{loan.__opening ? "Opening" : "Regular"}</td>
-                          <td className="px-3 py-2 whitespace-nowrap">{loan.loan_date ?? ""}</td>
-                          <td className="px-3 py-2 text-right font-mono">
-                            {tableMoney(loan.total_repayable)}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono">
-                            {tableMoney(loan.amount_paid)}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono">
-                            {tableMoney(loan.balance)}
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap">
-                            {loan.last_payment_date ?? ""}
-                          </td>
-                          {cleared && (
-                            <td className="px-3 py-2 whitespace-nowrap">
-                              {loan.cleared_date ?? ""}
-                            </td>
-                          )}
-                          <td className="px-3 py-2 text-right font-mono">
-                            {tableMoney(loan.total_fines_charged)}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono">
-                            {tableMoney(loan.total_fines_paid)}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono">
-                            {tableMoney(loan.outstanding_fines)}
-                          </td>
-                          <td className="px-3 py-2">
-                            {loan.overpaid && (
-                              <span className="font-semibold text-red-700">
-                                OVERPAID by {tableMoney(loan.amount_paid - loan.total_repayable)}
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                      {loans.length === 0 && (
-                        <tr>
-                          <td
-                            colSpan={cleared ? 13 : 12}
-                            className="px-3 py-4 text-center text-muted-foreground"
-                          >
-                            No loans match these filters.
-                          </td>
-                        </tr>
-                      )}
-                      <tr className="border-t bg-muted/40 font-semibold">
-                        <td colSpan={4} className="px-3 py-2">
-                          {categoryLabels[category]} subtotal
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono">
-                          {tableMoney(report.summaries[category].total_repayable)}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono">
-                          {tableMoney(report.summaries[category].total_paid)}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono">
-                          {tableMoney(report.summaries[category].outstanding)}
-                        </td>
-                        <td colSpan={cleared ? 2 : 1} />
-                        <td className="px-3 py-2 text-right font-mono">
-                          {tableMoney(
-                            loans.reduce((sum, loan) => sum + loan.total_fines_charged, 0),
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono">
-                          {tableMoney(loans.reduce((sum, loan) => sum + loan.total_fines_paid, 0))}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono">
-                          {tableMoney(loans.reduce((sum, loan) => sum + loan.outstanding_fines, 0))}
-                        </td>
-                        <td />
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            );
-          })}
-
-          <section className="mb-5">
-            <h3 className="mb-2 font-semibold text-red-700">
-              Overpayments ({report.overpayments.length})
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs uppercase tracking-wider text-muted-foreground">
-                    <th className="px-3 py-2">Member</th>
-                    <th className="px-3 py-2">Membership Number</th>
-                    <th className="px-3 py-2">Type</th>
-                    <th className="px-3 py-2">Loan Date</th>
-                    <th className="px-3 py-2 text-right">Total Repayable</th>
-                    <th className="px-3 py-2 text-right">Paid</th>
-                    <th className="px-3 py-2 text-right">Overpayment</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.overpayments.map((loan) => (
-                    <tr key={loan.id} className="border-b last:border-0">
-                      <td className="px-3 py-2">{loan.profile?.full_name ?? loan.member_id}</td>
-                      <td className="px-3 py-2 font-mono">{loan.profile?.membership_no ?? ""}</td>
-                      <td className="px-3 py-2">{loan.__opening ? "Opening" : "Regular"}</td>
-                      <td className="px-3 py-2">{loan.loan_date ?? ""}</td>
-                      <td className="px-3 py-2 text-right font-mono">
-                        {tableMoney(loan.total_repayable)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono">
-                        {tableMoney(loan.amount_paid)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono font-semibold text-red-700">
-                        {tableMoney(loan.amount_paid - loan.total_repayable)}
-                      </td>
-                    </tr>
-                  ))}
-                  {report.overpayments.length === 0 && (
-                    <tr>
-                      <td colSpan={7} className="px-3 py-4 text-center text-muted-foreground">
-                        No overpayments.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+          <div>
+            <Label className="text-xs uppercase tracking-wider">Status</Label>
+            <div
+              className="mt-1 flex flex-wrap gap-2"
+              role="tablist"
+              aria-label="Loan status report tabs"
+            >
+              {(["all", "outstanding", "cleared", "pending-approved"] as const).map((value) => (
+                <FilterPill
+                  key={value}
+                  label={statusLabels[value]}
+                  count={
+                    value === "all"
+                      ? summaryReport?.grandTotal.loans
+                      : summaryReport?.categoryRows[value].length
+                  }
+                  selected={filters.status === value}
+                  onClick={() => setFilters((current) => ({ ...current, status: value }))}
+                  role="tab"
+                />
+              ))}
             </div>
-          </section>
+          </div>
+          <div>
+            <Label htmlFor="loan-status-year" className="text-xs uppercase tracking-wider">
+              Year
+            </Label>
+            <Select value={selectedYear} onValueChange={setYear}>
+              <SelectTrigger id="loan-status-year" className="mt-1">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All years</SelectItem>
+                {years.map((year) => (
+                  <Fragment key={year}>
+                    <SelectItem value={String(year)}>{year}</SelectItem>
+                    <SelectItem value={`cleared:${year}`}>Cleared during {year}</SelectItem>
+                  </Fragment>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
 
-          <p
-            className={`border-t pt-3 text-sm font-medium ${Math.abs(outstandingDifference) > 0.005 ? "text-red-700" : "text-muted-foreground"}`}
-          >
-            Reconciliation — Loan Status Report total outstanding balance:{" "}
-            {tableMoney(report.outstandingTotal)}; Loans page total for the same filters:{" "}
-            {tableMoney(pageOutstanding)}.
-            {outstandingDifference !== 0 && " Warning: these totals do not match."}
+        {busy && (
+          <p className="py-5 text-center text-sm text-muted-foreground">
+            Loading loan status data…
           </p>
-        </>
-      )}
-    </Card>
+        )}
+        {error && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm text-red-700">
+            <span>Could not load Loan Status Report: {error.message}</span>
+            <Button size="sm" variant="outline" onClick={() => void refetch()}>
+              Try again
+            </Button>
+          </div>
+        )}
+
+        {report && !error && !busy && (
+          <>
+            <section className="mb-6">
+              <h2 className="mb-2 font-semibold">{statusLabels[filters.status]} loans</h2>
+              {detailLoans.length === 0 ? (
+                <p className="rounded-md bg-muted/40 px-4 py-6 text-center text-sm text-muted-foreground">
+                  No {statusLabels[filters.status].toLowerCase()} loans match these filters.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <LoanDetailTable
+                    loans={detailLoans}
+                    report={report}
+                    includeStatus={filters.status === "all"}
+                    cleared={filters.status === "cleared"}
+                  />
+                </div>
+              )}
+            </section>
+
+            <details className="mb-3 rounded-md border px-4 py-3">
+              <summary className="cursor-pointer font-semibold">
+                Summary by status and type
+              </summary>
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full min-w-[650px] text-sm">
+                  <thead>
+                    <tr className="border-b text-left text-xs uppercase tracking-wider text-muted-foreground">
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Type</th>
+                      <th className="px-3 py-2 text-right">Loans</th>
+                      <th className="px-3 py-2 text-right">Total Repayable</th>
+                      <th className="px-3 py-2 text-right">Total Paid</th>
+                      <th className="px-3 py-2 text-right">Outstanding</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {categoryOrder.map((category) => (
+                      <Fragment key={category}>
+                        <SummaryTableRow
+                          label={categoryLabels[category]}
+                          type="All"
+                          values={summaryReport!.summaries[category]}
+                          emphasized
+                        />
+                        {(["regular", "opening"] as const).map((type) => (
+                          <SummaryTableRow
+                            key={type}
+                            label=""
+                            type={typeLabels[type]}
+                            values={summaryReport!.typeStatusSummaries[category][type]}
+                          />
+                        ))}
+                      </Fragment>
+                    ))}
+                    <SummaryTableRow
+                      label="Grand Total"
+                      type="All"
+                      values={summaryReport!.grandTotal}
+                      emphasized
+                    />
+                  </tbody>
+                </table>
+              </div>
+            </details>
+
+            {summaryReport!.overpayments.length > 0 && (
+              <details className="mb-3 rounded-md border border-red-200 px-4 py-3">
+                <summary className="cursor-pointer font-semibold text-red-700">
+                  {summaryReport!.overpayments.length} overpayments to review
+                </summary>
+                <div className="mt-3 overflow-x-auto">
+                  <OverpaymentTable loans={summaryReport!.overpayments} />
+                </div>
+              </details>
+            )}
+
+            {reconciliation && (
+              <>
+                {reconciliation.matches ? (
+                  <p className="my-3 text-xs font-medium text-emerald-700">
+                    ✓ Matches Loans page
+                  </p>
+                ) : (
+                  <p role="alert" className="my-3 text-sm font-semibold text-red-700">
+                    Reconciliation warning — Loan Status Report: {tableMoney(reconciliation.reportTotal)};
+                    {" "}Loans page: {tableMoney(reconciliation.loansPageTotal)}.
+                  </p>
+                )}
+                <details className="rounded-md border px-4 py-3">
+                  <summary className="cursor-pointer font-semibold">Reconciliation details</summary>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Loan Status Report total outstanding balance: {tableMoney(reconciliation.reportTotal)};
+                    {" "}Loans page total for the same filters: {tableMoney(reconciliation.loansPageTotal)}.
+                  </p>
+                </details>
+              </>
+            )}
+          </>
+        )}
+      </Card>
+    </div>
   );
 }
 
-function FragmentRows({
-  category,
-  report,
+function Metric({ label, value }: { label: string; value?: string | number }) {
+  return (
+    <div className="rounded-md bg-muted/40 px-4 py-3">
+      <p className="text-xs uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="mt-1 text-lg font-semibold">{value ?? "—"}</p>
+    </div>
+  );
+}
+
+function FilterPill({
+  label,
+  count,
+  selected,
+  onClick,
+  role = "button",
 }: {
-  category: LoanStatusCategory;
-  report: ReturnType<typeof buildLoanStatusReport>;
+  label: string;
+  count?: number;
+  selected: boolean;
+  onClick: () => void;
+  role?: "button" | "tab";
 }) {
   return (
-    <>
-      <SummaryTableRow
-        label={categoryLabels[category]}
-        type="All"
-        values={report.summaries[category]}
-        emphasized
-      />
-      {(["regular", "opening"] as const).map((type) => (
-        <SummaryTableRow
-          key={type}
-          label=""
-          type={typeLabels[type]}
-          values={report.typeStatusSummaries[category][type]}
-        />
-      ))}
-    </>
+    <button
+      type="button"
+      role={role}
+      aria-selected={role === "tab" ? selected : undefined}
+      aria-pressed={role === "button" ? selected : undefined}
+      onClick={onClick}
+      className={`min-h-9 rounded-full border px-3 text-xs font-medium transition-colors ${
+        selected
+          ? "border-navy bg-navy text-white"
+          : "border-border bg-background text-foreground hover:bg-muted"
+      }`}
+    >
+      {label}{count === undefined ? "" : ` (${count})`}
+    </button>
+  );
+}
+
+function LoanDetailTable({
+  loans,
+  report,
+  includeStatus,
+  cleared,
+}: {
+  loans: LoanStatusReportLoan[];
+  report: Report;
+  includeStatus: boolean;
+  cleared: boolean;
+}) {
+  const categories: LoanStatusCategory[] = includeStatus
+    ? categoryOrder.filter((category) => loans.some((loan) => loan.category === category))
+    : [loans[0].category];
+  const subtotal = includeStatus ? report.grandTotal : report.summaries[loans[0].category];
+  const fineTotals = loans.reduce(
+    (total, loan) => ({
+      charged: total.charged + loan.total_fines_charged,
+      paid: total.paid + loan.total_fines_paid,
+      outstanding: total.outstanding + loan.outstanding_fines,
+    }),
+    { charged: 0, paid: 0, outstanding: 0 },
+  );
+  const labelSpan = includeStatus ? 5 : 4;
+
+  return (
+    <table className={`w-full text-sm ${cleared ? "min-w-[1180px]" : "min-w-[1080px]"}`}>
+      <thead>
+        <tr className="border-b text-left text-xs uppercase tracking-wider text-muted-foreground">
+          {includeStatus && <th className="px-3 py-2">Status</th>}
+          <th className="px-3 py-2">Member</th>
+          <th className="px-3 py-2">Membership Number</th>
+          <th className="px-3 py-2">Type</th>
+          <th className="px-3 py-2">Loan Date</th>
+          <th className="px-3 py-2 text-right">Total Repayable</th>
+          <th className="px-3 py-2 text-right">Paid</th>
+          <th className="px-3 py-2 text-right">Outstanding</th>
+          <th className="px-3 py-2">Last Payment Date</th>
+          {cleared && <th className="px-3 py-2">Cleared On</th>}
+          <th className="px-3 py-2 text-right">Fines Charged</th>
+          <th className="px-3 py-2 text-right">Fines Paid</th>
+          <th className="px-3 py-2 text-right">Fines Outstanding</th>
+          <th className="px-3 py-2">Flag</th>
+        </tr>
+      </thead>
+      <tbody>
+        {loans.map((loan) => (
+          <tr key={loan.id} className="border-b last:border-0">
+            {includeStatus && <td className="px-3 py-2">{categoryLabels[loan.category]}</td>}
+            <td className="px-3 py-2 font-medium">{loan.profile?.full_name ?? loan.member_id}</td>
+            <td className="px-3 py-2 font-mono">{loan.profile?.membership_no ?? ""}</td>
+            <td className="px-3 py-2">{loan.__opening ? "Opening" : "Regular"}</td>
+            <td className="whitespace-nowrap px-3 py-2">{loan.loan_date ?? ""}</td>
+            <td className="px-3 py-2 text-right font-mono">{tableMoney(loan.total_repayable)}</td>
+            <td className="px-3 py-2 text-right font-mono">{tableMoney(loan.amount_paid)}</td>
+            <td className="px-3 py-2 text-right font-mono">{tableMoney(loan.balance)}</td>
+            <td className="whitespace-nowrap px-3 py-2">{loan.last_payment_date ?? ""}</td>
+            {cleared && (
+              <td className="whitespace-nowrap px-3 py-2">{loan.cleared_date ?? ""}</td>
+            )}
+            <td className="px-3 py-2 text-right font-mono">{tableMoney(loan.total_fines_charged)}</td>
+            <td className="px-3 py-2 text-right font-mono">{tableMoney(loan.total_fines_paid)}</td>
+            <td className="px-3 py-2 text-right font-mono">{tableMoney(loan.outstanding_fines)}</td>
+            <td className="px-3 py-2">
+              {loan.overpaid && (
+                <span className="font-semibold text-red-700">
+                  OVERPAID by {tableMoney(loan.amount_paid - loan.total_repayable)}
+                </span>
+              )}
+            </td>
+          </tr>
+        ))}
+        <tr className="border-t bg-muted/40 font-semibold">
+          <td colSpan={labelSpan} className="px-3 py-2">
+            {includeStatus ? "Grand Total" : `${categoryLabels[categories[0]]} subtotal`}
+          </td>
+          <td className="px-3 py-2 text-right font-mono">{tableMoney(subtotal.total_repayable)}</td>
+          <td className="px-3 py-2 text-right font-mono">{tableMoney(subtotal.total_paid)}</td>
+          <td className="px-3 py-2 text-right font-mono">{tableMoney(subtotal.outstanding)}</td>
+          <td colSpan={cleared ? 2 : 1} />
+          <td className="px-3 py-2 text-right font-mono">{tableMoney(fineTotals.charged)}</td>
+          <td className="px-3 py-2 text-right font-mono">{tableMoney(fineTotals.paid)}</td>
+          <td className="px-3 py-2 text-right font-mono">{tableMoney(fineTotals.outstanding)}</td>
+          <td />
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+function OverpaymentTable({ loans }: { loans: LoanStatusReportLoan[] }) {
+  return (
+    <table className="w-full min-w-[760px] text-sm">
+      <thead>
+        <tr className="border-b text-left text-xs uppercase tracking-wider text-muted-foreground">
+          <th className="px-3 py-2">Member</th>
+          <th className="px-3 py-2">Membership Number</th>
+          <th className="px-3 py-2">Type</th>
+          <th className="px-3 py-2">Loan Date</th>
+          <th className="px-3 py-2 text-right">Total Repayable</th>
+          <th className="px-3 py-2 text-right">Paid</th>
+          <th className="px-3 py-2 text-right">Overpayment</th>
+        </tr>
+      </thead>
+      <tbody>
+        {loans.map((loan) => (
+          <tr key={loan.id} className="border-b last:border-0">
+            <td className="px-3 py-2">{loan.profile?.full_name ?? loan.member_id}</td>
+            <td className="px-3 py-2 font-mono">{loan.profile?.membership_no ?? ""}</td>
+            <td className="px-3 py-2">{loan.__opening ? "Opening" : "Regular"}</td>
+            <td className="px-3 py-2">{loan.loan_date ?? ""}</td>
+            <td className="px-3 py-2 text-right font-mono">{tableMoney(loan.total_repayable)}</td>
+            <td className="px-3 py-2 text-right font-mono">{tableMoney(loan.amount_paid)}</td>
+            <td className="px-3 py-2 text-right font-mono font-semibold text-red-700">
+              {tableMoney(loan.amount_paid - loan.total_repayable)}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -749,9 +752,7 @@ function SummaryTableRow({
   emphasized?: boolean;
 }) {
   return (
-    <tr
-      className={`border-b last:border-0 ${emphasized ? "font-semibold" : "text-muted-foreground"}`}
-    >
+    <tr className={`border-b last:border-0 ${emphasized ? "font-semibold" : "text-muted-foreground"}`}>
       <td className="px-3 py-2">{label}</td>
       <td className={`px-3 py-2 ${!label ? "pl-6" : ""}`}>{type}</td>
       <td className="px-3 py-2 text-right">{values.loans}</td>
@@ -761,3 +762,4 @@ function SummaryTableRow({
     </tr>
   );
 }
+

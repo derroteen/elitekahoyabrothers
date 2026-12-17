@@ -41,6 +41,7 @@ import { Route as AuthenticatedSystemResetRouteImport } from './routes/_authenti
 import { Route as AuthenticatedWeeklyExpendituresRouteImport } from './routes/_authenticated/weekly-expenditures'
 import { Route as AuthenticatedLoansIndexRouteImport } from './routes/_authenticated/loans.index'
 import { Route as AuthenticatedLoansLoanIdRouteImport } from './routes/_authenticated/loans.$loanId'
+import { Route as AuthenticatedReportsLoanStatusRouteImport } from './routes/_authenticated/reports_.loan-status'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -211,6 +212,12 @@ const AuthenticatedLoansLoanIdRoute =
     path: '/loans/$loanId',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
+const AuthenticatedReportsLoanStatusRoute =
+  AuthenticatedReportsLoanStatusRouteImport.update({
+    id: '/reports_/loan-status',
+    path: '/reports/loan-status',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -243,6 +250,7 @@ export interface FileRoutesByFullPath {
   '/system-reset': typeof AuthenticatedSystemResetRoute
   '/weekly-expenditures': typeof AuthenticatedWeeklyExpendituresRoute
   '/loans/$loanId': typeof AuthenticatedLoansLoanIdRoute
+  '/reports/loan-status': typeof AuthenticatedReportsLoanStatusRoute
   '/loans/': typeof AuthenticatedLoansIndexRoute
 }
 export interface FileRoutesByTo {
@@ -276,6 +284,7 @@ export interface FileRoutesByTo {
   '/system-reset': typeof AuthenticatedSystemResetRoute
   '/weekly-expenditures': typeof AuthenticatedWeeklyExpendituresRoute
   '/loans/$loanId': typeof AuthenticatedLoansLoanIdRoute
+  '/reports/loan-status': typeof AuthenticatedReportsLoanStatusRoute
   '/loans': typeof AuthenticatedLoansIndexRoute
 }
 export interface FileRoutesById {
@@ -311,6 +320,7 @@ export interface FileRoutesById {
   '/_authenticated/system-reset': typeof AuthenticatedSystemResetRoute
   '/_authenticated/weekly-expenditures': typeof AuthenticatedWeeklyExpendituresRoute
   '/_authenticated/loans/$loanId': typeof AuthenticatedLoansLoanIdRoute
+  '/_authenticated/reports_/loan-status': typeof AuthenticatedReportsLoanStatusRoute
   '/_authenticated/loans/': typeof AuthenticatedLoansIndexRoute
 }
 export interface FileRouteTypes {
@@ -346,6 +356,7 @@ export interface FileRouteTypes {
     | '/system-reset'
     | '/weekly-expenditures'
     | '/loans/$loanId'
+    | '/reports/loan-status'
     | '/loans/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -379,6 +390,7 @@ export interface FileRouteTypes {
     | '/system-reset'
     | '/weekly-expenditures'
     | '/loans/$loanId'
+    | '/reports/loan-status'
     | '/loans'
   id:
     | '__root__'
@@ -413,6 +425,7 @@ export interface FileRouteTypes {
     | '/_authenticated/system-reset'
     | '/_authenticated/weekly-expenditures'
     | '/_authenticated/loans/$loanId'
+    | '/_authenticated/reports_/loan-status'
     | '/_authenticated/loans/'
   fileRoutesById: FileRoutesById
 }
@@ -652,6 +665,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedLoansLoanIdRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/reports_/loan-status': {
+      id: '/_authenticated/reports_/loan-status'
+      path: '/reports/loan-status'
+      fullPath: '/reports/loan-status'
+      preLoaderRoute: typeof AuthenticatedReportsLoanStatusRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
   }
 }
 
@@ -680,6 +700,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedSystemResetRoute: typeof AuthenticatedSystemResetRoute
   AuthenticatedWeeklyExpendituresRoute: typeof AuthenticatedWeeklyExpendituresRoute
   AuthenticatedLoansLoanIdRoute: typeof AuthenticatedLoansLoanIdRoute
+  AuthenticatedReportsLoanStatusRoute: typeof AuthenticatedReportsLoanStatusRoute
   AuthenticatedLoansIndexRoute: typeof AuthenticatedLoansIndexRoute
 }
 
@@ -708,6 +729,7 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedSystemResetRoute: AuthenticatedSystemResetRoute,
   AuthenticatedWeeklyExpendituresRoute: AuthenticatedWeeklyExpendituresRoute,
   AuthenticatedLoansLoanIdRoute: AuthenticatedLoansLoanIdRoute,
+  AuthenticatedReportsLoanStatusRoute: AuthenticatedReportsLoanStatusRoute,
   AuthenticatedLoansIndexRoute: AuthenticatedLoansIndexRoute,
 }
 
