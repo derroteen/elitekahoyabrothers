@@ -116,6 +116,13 @@ assert.equal(benevolentA2027.broughtForward + benevolentA2027.contributions - be
 assert.equal(benevolent2027OutOfOrder.rows.find((row) => row.member_id === "c")?.broughtForward, 75);
 assert.equal(benevolent2027OutOfOrder.rows.find((row) => row.member_id === "d")?.closing, 0);
 
+for (const report of [benevolentAll, benevolent2027OutOfOrder]) {
+  for (const row of report.rows) {
+    const totalFunds = row.broughtForward + row.contributions;
+    assert.equal(totalFunds - row.withdrawals, row.closing);
+  }
+}
+
 const memberWithoutYearFilter = { opening: 1200, contributions: 350, withdrawals: 175, balance: 1375 };
 assert.equal(
   memberWithoutYearFilter.opening + memberWithoutYearFilter.contributions - memberWithoutYearFilter.withdrawals,

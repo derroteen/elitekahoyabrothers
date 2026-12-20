@@ -147,12 +147,13 @@ function ReportsPage() {
         ];
       case "benevolent":
         return [
-          { header: "Member", key: "member_name", width: 28 },
-          { header: "Member ID", key: "member_no", width: 12 },
-          { header: "Brought Forward", key: "brought_forward", align: "right", width: 14 },
-          { header: "Total Contributions", key: "total_contributions", align: "right", width: 14 },
-          { header: "Total Withdrawals", key: "total_withdrawals", align: "right", width: 14 },
-          { header: "Current Balance", key: "current_balance", align: "right", width: 14 },
+          { header: "Member", key: "member_name", width: 22 },
+          { header: "Member ID", key: "member_no", width: 10 },
+          { header: "Brought Forward", key: "brought_forward", align: "right", width: 12 },
+          { header: "Total Contributions", key: "total_contributions", align: "right", width: 12 },
+          { header: "Total Funds", key: "total_funds", align: "right", width: 12 },
+          { header: "Total Withdrawals", key: "total_withdrawals", align: "right", width: 12 },
+          { header: "Current Balance", key: "current_balance", align: "right", width: 12 },
         ];
       case "fines":
         return [
@@ -290,6 +291,7 @@ function ReportsPage() {
             member_no: member?.membership_no ?? entryMember?.membership_no ?? "—",
             brought_forward: fmtKES(row.broughtForward),
             total_contributions: fmtKES(row.contributions),
+            total_funds: fmtKES(row.broughtForward + row.contributions),
             total_withdrawals: fmtKES(row.withdrawals),
             current_balance: fmtKES(row.closing),
           };
