@@ -37,32 +37,39 @@ export function savingsReport(entries: any[], openings: any[], year: number) {
   };
 }
 
-export function benevolentReport(entries: any[], openings: any[], year: number) {
-  const members = new Map<string, any>();
-  for (const opening of openings) members.set(opening.member_id, {
-    member_id: opening.member_id,
-    broughtForward: Number(opening.opening_benevolent ?? 0),
-    contributions: 0,
-    withdrawals: 0,
-  });
-  for (const entry of entries) {
-    const row = members.get(entry.member_id) ?? {
-      member_id: entry.member_id,
-      broughtForward: 0,
-      contributions: 0,
-      withdrawals: 0,
-    };
-    if (beforeYear(entry.entry_date, year)) row.broughtForward = Number(entry.balance ?? row.broughtForward);
-    if (inYear(entry.entry_date, year)) {
-      row.contributions += Number(entry.contribution ?? 0);
-      row.withdrawals += Number(entry.withdrawal ?? 0);
+export function benevolentReport(entries: any[], openings: any[], year: number | "all", members?: any[]) {
+  const openingByMember = new Map(openings.map((opening) => [opening.member_id, Number(opening.opening_benevolent ?? 0)]));
+  const memberIds = new Set<string>([
+    ...(members ?? []).map((member) => String(member.id)),
+    ...openings.map((opening) => String(opening.member_id)),
+    ...entries.map((entry) => String(entry.member_id)),
+  ]);
+  const rows = Array.from(memberIds).map((memberId) => {
+    const opening = openingByMember.get(memberId) ?? 0;
+    let broughtForward = opening;
+    if (year !== "all") {
+      const prior = entries
+        .filter((entry) => String(entry.member_id) === memberId && String(entry.entry_date ?? "") < `${year}-01-01`)
+        .sort((a, b) =>
+          String(a.entry_date ?? "").localeCompare(String(b.entry_date ?? "")) ||
+          String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")),
+        );
+      if (prior.length) broughtForward = Number(prior.at(-1)?.balance ?? opening);
     }
-    members.set(entry.member_id, row);
-  }
-  const rows = Array.from(members.values()).map((row) => ({
-    ...row,
-    closing: row.broughtForward + row.contributions - row.withdrawals,
-  }));
+    const inScope = entries.filter((entry) =>
+      String(entry.member_id) === memberId &&
+      (year === "all" || inYear(entry.entry_date, year)),
+    );
+    const contributions = inScope.reduce((sum, entry) => sum + Number(entry.contribution ?? 0), 0);
+    const withdrawals = inScope.reduce((sum, entry) => sum + Number(entry.withdrawal ?? 0), 0);
+    return {
+      member_id: memberId,
+      broughtForward,
+      contributions,
+      withdrawals,
+      closing: broughtForward + contributions - withdrawals,
+    };
+  }).sort((a, b) => a.member_id.localeCompare(b.member_id));
   return {
     rows,
     totals: rows.reduce((sum, row) => ({

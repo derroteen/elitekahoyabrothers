@@ -149,6 +149,7 @@ function ReportsPage() {
         return [
           { header: "Member", key: "member_name", width: 28 },
           { header: "Member ID", key: "member_no", width: 12 },
+          { header: "Brought Forward", key: "brought_forward", align: "right", width: 14 },
           { header: "Total Contributions", key: "total_contributions", align: "right", width: 14 },
           { header: "Total Withdrawals", key: "total_withdrawals", align: "right", width: 14 },
           { header: "Current Balance", key: "current_balance", align: "right", width: 14 },
@@ -275,24 +276,24 @@ function ReportsPage() {
         return Array.from(byMember.values()).map(v => ({ member_name: v.name, member_no: v.no, total_charged: fmtKES(v.charged), total_paid: fmtKES(v.paid), outstanding: fmtKES(v.outstanding) }));
       }
       case "benevolent": {
-        // Aggregate benevolent_entries per member
-        const byMember = new Map<string, { name: string; no: string; contrib: number; withdraw: number; balance: number }>();
-        for (const b of source.benevolentEntries as any[]) {
-          const key = b.member_id;
-          const m: any = b.member;
-          const cur = byMember.get(key) ?? { name: m?.full_name ?? "—", no: m?.membership_no ?? "—", contrib: 0, withdraw: 0, balance: 0 };
-          cur.contrib += Number(b.contribution ?? 0);
-          cur.withdraw += Number(b.withdrawal ?? 0);
-          cur.balance = Number(b.balance ?? cur.balance);
-          byMember.set(key, cur);
-        }
-        for (const m of source.members as any[]) {
-          if (!byMember.has(m.id)) {
-            const opening = (source.openings as any[]).find((o: any) => o.member_id === m.id);
-            byMember.set(m.id, { name: m.full_name ?? "—", no: m.membership_no ?? "—", contrib: 0, withdraw: 0, balance: Number(opening?.opening_benevolent ?? 0) });
-          }
-        }
-        return Array.from(byMember.values()).map(v => ({ member_name: v.name, member_no: v.no, total_contributions: fmtKES(v.contrib), total_withdrawals: fmtKES(v.withdraw), current_balance: fmtKES(v.balance) }));
+        const report = benevolentReport(
+          reportData.benevolentEntries,
+          reportData.openings,
+          reportYear,
+          reportData.members,
+        );
+        return report.rows.map((row) => {
+          const member = reportData.members.find((item: any) => item.id === row.member_id);
+          const entryMember = reportData.benevolentEntries.find((item: any) => item.member_id === row.member_id)?.member;
+          return {
+            member_name: member?.full_name ?? entryMember?.full_name ?? "—",
+            member_no: member?.membership_no ?? entryMember?.membership_no ?? "—",
+            brought_forward: fmtKES(row.broughtForward),
+            total_contributions: fmtKES(row.contributions),
+            total_withdrawals: fmtKES(row.withdrawals),
+            current_balance: fmtKES(row.closing),
+          };
+        }).sort((a, b) => String(a.member_no).localeCompare(String(b.member_no)));
       }
       case "opening":
         return (source.openings as any[]).map((o: any) => ({

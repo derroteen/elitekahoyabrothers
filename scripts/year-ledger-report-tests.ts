@@ -81,6 +81,47 @@ const benevolent2027 = benevolentReport(benevolentEntries, [{ member_id: "a", op
 assert.equal(benevolent2027.totals.broughtForward, 100);
 assert.equal(benevolent2027.totals.closing, 130);
 
+const deliberatelyOutOfOrderBenevolent = [
+  { member_id: "b", entry_date: "2027-05-01", created_at: "2027-05-01T09:00:00Z", contribution: 50, withdrawal: 20, amount: 9999, balance: 180 },
+  { member_id: "a", entry_date: "2026-06-01", created_at: "2026-06-01T09:00:00Z", contribution: 30, withdrawal: 5, amount: 7777, balance: 125 },
+  { member_id: "a", entry_date: "2025-12-31", created_at: "2025-12-31T09:00:00Z", contribution: 100, withdrawal: 0, amount: 6666, balance: 100 },
+  { member_id: "a", entry_date: "2027-01-10", created_at: "2027-01-10T09:00:00Z", contribution: 40, withdrawal: 15, amount: 5555, balance: 150 },
+];
+const benevolentAll = benevolentReport(
+  deliberatelyOutOfOrderBenevolent,
+  [{ member_id: "a", opening_benevolent: 25 }, { member_id: "c", opening_benevolent: 75 }],
+  "all",
+  [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }],
+);
+const benevolentAAll = benevolentAll.rows.find((row) => row.member_id === "a")!;
+assert.equal(benevolentAAll.broughtForward, 25);
+assert.equal(benevolentAAll.contributions, 170);
+assert.equal(benevolentAAll.withdrawals, 20);
+assert.equal(benevolentAAll.closing, 175);
+assert.equal(benevolentAAll.broughtForward + benevolentAAll.contributions - benevolentAAll.withdrawals, benevolentAAll.closing);
+assert.equal(benevolentAll.rows.find((row) => row.member_id === "d")?.closing, 0);
+
+const benevolent2027OutOfOrder = benevolentReport(
+  deliberatelyOutOfOrderBenevolent,
+  [{ member_id: "a", opening_benevolent: 25 }, { member_id: "c", opening_benevolent: 75 }],
+  2027,
+  [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }],
+);
+const benevolentA2027 = benevolent2027OutOfOrder.rows.find((row) => row.member_id === "a")!;
+assert.equal(benevolentA2027.broughtForward, 125);
+assert.equal(benevolentA2027.contributions, 40);
+assert.equal(benevolentA2027.withdrawals, 15);
+assert.equal(benevolentA2027.closing, 150);
+assert.equal(benevolentA2027.broughtForward + benevolentA2027.contributions - benevolentA2027.withdrawals, benevolentA2027.closing);
+assert.equal(benevolent2027OutOfOrder.rows.find((row) => row.member_id === "c")?.broughtForward, 75);
+assert.equal(benevolent2027OutOfOrder.rows.find((row) => row.member_id === "d")?.closing, 0);
+
+const memberWithoutYearFilter = { opening: 1200, contributions: 350, withdrawals: 175, balance: 1375 };
+assert.equal(
+  memberWithoutYearFilter.opening + memberWithoutYearFilter.contributions - memberWithoutYearFilter.withdrawals,
+  memberWithoutYearFilter.balance,
+);
+
 const loans = [{ id: "loan-a", member_id: "a", loan_date: "2026-12-20", total_repayable: 1000 }];
 const repayments = [{ loan_id: "loan-a", payment_date: "2027-01-10", amount: 400 }];
 const loan2026 = loanRegisterReport(loans, repayments, [], 2026);
