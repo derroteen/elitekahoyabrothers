@@ -182,7 +182,8 @@ function BenevolentLedger() {
 
       {memberId && (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
+            <Card className="p-4"><div className="text-[10px] uppercase tracking-wider text-muted-foreground">{benevolentYear === "all" ? "Opening balance" : "Brought forward"}</div><div className="font-mono text-xl mt-1">{fmtKES(benevolentYear === "all" ? Number(opening?.opening_benevolent ?? 0) : broughtForward)}</div></Card>
             <Card className="p-4"><div className="text-[10px] uppercase tracking-wider text-muted-foreground">Total Contributions</div><div className="font-mono text-xl mt-1">{fmtKES(totals.contributions)}</div></Card>
             <Card className="p-4"><div className="text-[10px] uppercase tracking-wider text-muted-foreground">Total Withdrawals</div><div className="font-mono text-xl mt-1 text-red-700">{fmtKES(totals.withdrawals)}</div></Card>
             <Card className="p-4"><div className="text-[10px] uppercase tracking-wider text-muted-foreground">Current Balance</div><div className="font-mono text-xl mt-1 text-navy font-bold">{fmtKES(totals.balance)}</div></Card>
