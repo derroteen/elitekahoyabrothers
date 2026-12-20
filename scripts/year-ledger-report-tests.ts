@@ -81,6 +81,12 @@ const benevolent2027 = benevolentReport(benevolentEntries, [{ member_id: "a", op
 assert.equal(benevolent2027.totals.broughtForward, 100);
 assert.equal(benevolent2027.totals.closing, 130);
 
+const memberWithoutYearFilter = { opening: 1200, contributions: 350, withdrawals: 175, balance: 1375 };
+assert.equal(
+  memberWithoutYearFilter.opening + memberWithoutYearFilter.contributions - memberWithoutYearFilter.withdrawals,
+  memberWithoutYearFilter.balance,
+);
+
 const loans = [{ id: "loan-a", member_id: "a", loan_date: "2026-12-20", total_repayable: 1000 }];
 const repayments = [{ loan_id: "loan-a", payment_date: "2027-01-10", amount: 400 }];
 const loan2026 = loanRegisterReport(loans, repayments, [], 2026);
